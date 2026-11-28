@@ -15,6 +15,7 @@
   .back { background:var(--brand); color:#fff; }
   #msg { margin-top:16px; font-size:14px; color:var(--ink); }
   .err { color:#B3261E !important; }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
@@ -30,14 +31,18 @@
 (function(){
   // Page utilisée par l'application Mac native : elle obtient un jeton Google (identifiant client
   // du carnet web, origine autorisée) puis le renvoie à l'application par l'adresse carnetmac://
+  // Paramètres lus dans « ?… » ou, à défaut, après « # » (certains navigateurs perdent l'un des deux).
   var q = new URLSearchParams(location.search);
-  var cid = q.get('cid') || '';
+  var hq = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+  ['cid','hint','state','prompt'].forEach(function(k){ if(!q.has(k) && hq.has(k)) q.set(k, hq.get(k)); });
+  var DEFAULT_CID = '1075111278007-cimiu8hno8l5mi2g7sabnjthjoqqkdor.apps.googleusercontent.com';
+  var cid = q.get('cid') || DEFAULT_CID;
   var hint = q.get('hint') || '';
   var state = q.get('state') || '';
   var prompt = q.has('prompt') ? q.get('prompt') : 'select_account';
   var msg = document.getElementById('msg'), back = document.getElementById('back'), go = document.getElementById('go');
   function say(t, err){ msg.textContent = t; msg.className = err ? 'err' : ''; }
-  if(!cid){ say("Identifiant client Google manquant : relancez la connexion depuis l'application.", true); go.disabled = true; return; }
+  if(!state){ say("Ouvrez cette page depuis l'application Mac : Réglages ▸ Compte Google ▸ « Se connecter avec Google ».", true); go.disabled = true; return; }
   function toApp(params){
     params.state = state;
     var s = Object.keys(params).map(function(k){ return k+'='+encodeURIComponent(params[k]); }).join('&');
