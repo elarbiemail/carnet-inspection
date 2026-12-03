@@ -16,13 +16,13 @@ object Exchange {
     const val FILE_OUT = "carnet-vers-inspectapp.json"; const val FILE_IN = "inspectapp-vers-carnet.json"; const val FOLDER = "Échange InspectApp"
     private val TYPE_OUT = mapOf("inspection" to "Inspection", "visite_conseil" to "Visit", "reunion_pedagogique" to "Meeting", "cours_experimental" to "ExperimentalLesson",
         "formation" to "ContinuingEducation", "reunion_distance" to "Meeting", "reunion_administrative" to "Other", "recherche_action" to "ActionResearch",
-        "observation_examen" to "ExamObservation", "conception_examen" to "ExamDesign", "validation_ts" to "ServiceTableValidation", "autre" to "Other")
+        "observation_examen" to "ExamObservation", "conception_examen" to "ExamDesign", "validation_ts" to "ServiceTableValidation", "titularisation" to "Titularisation", "autre" to "Other")
     private val TYPE_IN = mapOf("inspection" to "inspection", "visit" to "visite_conseil", "visite" to "visite_conseil", "visiteconseil" to "visite_conseil", "meeting" to "reunion_pedagogique",
         "reunion" to "reunion_pedagogique", "reunionpedagogique" to "reunion_pedagogique", "experimentallesson" to "cours_experimental", "leconexperimentale" to "cours_experimental",
         "coursexperimental" to "cours_experimental", "continuingeducation" to "formation", "formation" to "formation", "formationcontinue" to "formation", "actionresearch" to "recherche_action",
         "rechercheaction" to "recherche_action", "examobservation" to "observation_examen", "observationexamens" to "observation_examen", "examdesign" to "conception_examen",
         "conceptionexamens" to "conception_examen", "servicetablevalidation" to "validation_ts", "validationtableauxservice" to "validation_ts", "validationts" to "validation_ts",
-        "titularisation" to "autre", "other" to "autre", "autre" to "autre", "autres" to "autre")
+        "titularisation" to "titularisation", "other" to "autre", "autre" to "autre", "autres" to "autre")
     private val STATUS_OUT = mapOf("a_planifier" to "Planned", "planifiee" to "Planned", "realisee" to "InProgress", "rapport" to "InProgress", "cloturee" to "Completed")
     private val STATUS_IN = mapOf("planned" to "planifiee", "planifiee" to "planifiee", "inprogress" to "realisee", "encours" to "realisee", "completed" to "cloturee", "terminee" to "cloturee", "done" to "cloturee")
 

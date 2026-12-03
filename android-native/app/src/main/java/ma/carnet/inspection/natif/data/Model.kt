@@ -9,7 +9,9 @@ import java.util.Locale
 /** Référentiels et libellés, identiques à ceux du carnet web. */
 object Ref {
     /** Un(e) seul(e) enseignant(e) concerné(e). */
-    val SINGLE_ENS = setOf("inspection", "visite_conseil")
+    val SINGLE_ENS = setOf("inspection", "visite_conseil", "titularisation")
+    /** Décision du jury de titularisation (même schéma que le carnet web et Mac). */
+    val TITU_DECISIONS = linkedMapOf("admis" to "Admis(e)", "ajourne" to "Ajourné(e)", "reporte" to "Reportée")
     /** Plusieurs invité(e)s. */
     val MULTI_INV = setOf("reunion_pedagogique", "cours_experimental", "formation", "reunion_distance")
     /** Équipes et sous-tâches. */
@@ -21,7 +23,7 @@ object Ref {
         "formation" to "Formation", "reunion_distance" to "Réunion à distance",
         "reunion_administrative" to "Réunion administrative", "recherche_action" to "Recherche action",
         "observation_examen" to "Observation d'examen", "conception_examen" to "Conception d'examen",
-        "validation_ts" to "Validation des tableaux de service", "autre" to "Autre"
+        "validation_ts" to "Validation des tableaux de service", "titularisation" to "Titularisation", "autre" to "Autre"
     )
     val WORKFLOW = linkedMapOf(
         "a_planifier" to "À planifier", "planifiee" to "Planifiée", "realisee" to "Réalisée",

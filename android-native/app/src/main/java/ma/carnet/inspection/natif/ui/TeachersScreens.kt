@@ -195,6 +195,8 @@ fun TeacherDetailScreen(id: String) {
             SectionTitle("Historique des visites et tâches (${tasks.size})")
             tasks.forEach { TaskCard(it) }
             OutlinedButton(onClick = { Nav.push(Scr.TaskEdit(null, ensId = id)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Icon(Icons.Default.Add, null); Text("Nouvelle tâche pour cet(te) enseignant(e)") }
+            if (e.s("statut") == "stagiaire")
+                OutlinedButton(onClick = { Nav.push(Scr.TaskEdit(null, ensId = id, type = "titularisation")) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Icon(Icons.Default.Add, null); Text("Programmer la titularisation") }
             if (e.s("notes").isNotEmpty()) { SectionTitle("Notes"); CardBox { Text(e.s("notes"), fontSize = 13.5.sp) } }
             val ts = Store.list("tasks").filter { Ref.type(it) == "validation_ts" }.flatMap { t -> t.arr("feuilles").filter { it.s("enseignantId") == id }.map { t to it } }.sortedByDescending { it.first.s("echeance") }
             if (ts.isNotEmpty()) {

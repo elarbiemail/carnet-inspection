@@ -161,14 +161,15 @@ private val PROFIL_FIELDS = listOf(
     "matiere" to "Matière", "numRemuneration" to "Numéro de rémunération", "academieRegionale" to "Académie régionale",
     "province" to "Province / Nyaba", "nbEncadres" to "Nombre d'encadré(e)s",
     "nomSignature" to "Nom tel qu'il apparaît sur le rapport d'inspection", "nomAr" to "الاسم الكامل", "matiereAr" to "المادة",
-    "cycleAr" to "السلك", "academieAr" to "الجهة", "provinceAr" to "المديرية الإقليمية", "piedPageAr" to "تذييل الرسائل (العنوان، الهاتف، البريد)"
+    "cycleAr" to "السلك", "academieAr" to "الجهة", "provinceAr" to "المديرية الإقليمية", "piedPageAr" to "تذييل الرسائل (العنوان، الهاتف، البريد)",
+    "tituReferences" to "المرجع — convocations de titularisation (une référence par ligne)"
 )
 
 @Composable
 fun ProfilTab() {
     val ctx = LocalContext.current
     val v by Store.version
-    val vals = remember { mutableStateMapOf<String, String>().apply { val p = Store.profil(); PROFIL_FIELDS.forEach { (k, _) -> put(k, p.s(k)) } } }
+    val vals = remember { mutableStateMapOf<String, String>().apply { val p = Store.profil(); PROFIL_FIELDS.forEach { (k, _) -> put(k, p.s(k).ifEmpty { if (k == "tituReferences") Docs.TITU_REFS_DEFAULT else "" }) } } }
     SectionTitle("Photo et images des documents")
     CardBox {
         ImagePickField("avatar", "Photo de profil", true)
@@ -180,7 +181,7 @@ fun ProfilTab() {
     SectionTitle("Informations")
     CardBox {
         Text("Ces informations sont insérées automatiquement dans les documents administratifs.", color = InkFaint, fontSize = 12.sp)
-        PROFIL_FIELDS.forEach { (k, l) -> TextFieldRow(l, vals[k] ?: "", { vals[k] = it }, multiline = k == "piedPageAr") }
+        PROFIL_FIELDS.forEach { (k, l) -> TextFieldRow(l, vals[k] ?: "", { vals[k] = it }, multiline = k == "piedPageAr" || k == "tituReferences") }
         Button(onClick = {
             val tpl = Store.root.optJSONObject("templates") ?: JSONObject().also { Store.root.put("templates", it) }
             val np = tpl.optJSONObject("profil") ?: JSONObject()

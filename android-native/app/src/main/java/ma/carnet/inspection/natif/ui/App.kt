@@ -18,7 +18,7 @@ sealed class Scr {
         constructor(i: Int) : this(listOf("accueil", "taches", "ens", "etab", "reglages").getOrElse(i) { "accueil" }, "")
     }
     data class TaskDetail(val id: String) : Scr()
-    data class TaskEdit(val id: String?, val etabId: String? = null, val ensId: String? = null) : Scr()
+    data class TaskEdit(val id: String?, val etabId: String? = null, val ensId: String? = null, val type: String? = null) : Scr()
     data class EnsDetail(val id: String) : Scr()
     data class EnsEdit(val id: String?, val etabId: String? = null) : Scr()
     data class EtabDetail(val id: String) : Scr()
@@ -83,7 +83,7 @@ fun App() {
     when (cur) {
         is Scr.Tab -> Shell(cur)
         is Scr.TaskDetail -> TaskDetailScreen(cur.id)
-        is Scr.TaskEdit -> TaskEditScreen(cur.id, cur.etabId, cur.ensId)
+        is Scr.TaskEdit -> TaskEditScreen(cur.id, cur.etabId, cur.ensId, cur.type)
         is Scr.EnsDetail -> TeacherDetailScreen(cur.id)
         is Scr.EnsEdit -> TeacherEditScreen(cur.id, cur.etabId)
         is Scr.EtabDetail -> EtabDetailScreen(cur.id)
