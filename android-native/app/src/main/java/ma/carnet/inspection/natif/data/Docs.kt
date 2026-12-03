@@ -306,6 +306,71 @@ object Docs {
         return page(body, true)
     }
 
+    // ---------- convocations de titularisation (candidat, membres du jury) ----------
+    const val TITU_REFS_DEFAULT = "المرسوم رقم 2.24.140 الصادر في 13 من شعبان 1445 الموافق ل 23 فبراير 2024 في شأن النظام الأساسي الخاص بموظفي الوزارة المكلفة بالتربية الوطنية.\n" +
+        "قرار وزير التربية الوطنية والتعليم الأولي والرياضة رقم 1074.24 الصادر في 14 من شوال 1445 (23 أبريل 2024) في شأن تحديد كيفيات وإجراءات ترسيم الموظفين المتمرنين الخاضعين للنظام الأساسي الخاص بموظفي الوزارة المكلفة بالتربية الوطنية.\n" +
+        "المذكرة الوزارية تحت عدد 206/24 بتاريخ 29 يوليوز 2024."
+    private const val CV_CSS = "<style>.cv-to{margin:4mm 0 5mm;text-align:center}.cv-to p{margin:0 0 1.5mm;font-weight:bold;text-align:center}.cv-obj{font-size:14pt;font-weight:bold;margin:3mm 0}" +
+        "table.cv-ref{border:none;margin:0 0 4mm;width:100%}table.cv-ref td{border:none;vertical-align:top;padding:0 0 0 2mm;font-size:11pt}table.cv-ref td.k{width:16mm;font-weight:bold;font-size:13pt}" +
+        ".cv-salut{text-align:center;font-weight:bold;font-size:13.5pt;margin:4mm 0}.cv-dir{margin-top:12mm;text-align:left;font-weight:bold;padding-left:15mm}.pb{page-break-before:always}</style>"
+    private const val SALUT = "<p class=\"cv-salut\">سلام تام بوجود مولانا الإمام المؤيد بالله</p>"
+    private const val DIRECTEUR = "<p class=\"cv-dir\">المدير(ة) الإقليمي(ة)</p>"
+    private fun tNomAr(id: String, fb: String) = Store.byId("enseignants", id)?.let { it.s("nomAr").ifEmpty { it.s("nom") } } ?: fb
+    private fun tEtabAr(id: String, fb: String) = Store.byId("etablissements", id)?.let { it.s("nomAr").ifEmpty { it.s("nom") } } ?: fb
+    private fun matAr() = Store.profil().s("matiereAr").ifEmpty { "اللغة الفرنسية" }
+    private fun refsHtml(): String {
+        val lines = Store.profil().s("tituReferences").ifEmpty { TITU_REFS_DEFAULT }.split("\n").map { it.trim().removePrefix("-").trim() }.filter { it.isNotEmpty() }
+        return "<table class=\"cv-ref\"><tr><td class=\"k\"><u>المرجع</u> :</td><td>" + lines.joinToString("") { "<div>- ${h(it)}</div>" } + "</td></tr></table>"
+    }
+    fun cadreAr(e: JSONObject?): String {
+        if (e == null) return "أستاذ(ة)"
+        if (Regex("[\\u0600-\\u06FF]").containsMatchIn(e.s("cadre"))) return e.s("cadre")
+        val et = Store.byId("etablissements", e.s("etablissementId"))?.s("cycle") ?: ""
+        return when (ensCycle(e).ifEmpty { et }) {
+            "primaire" -> "أستاذ(ة) التعليم الابتدائي"; "college" -> "أستاذ(ة) التعليم الثانوي الإعدادي"
+            "qualifiant", "college_qualifiant" -> "أستاذ(ة) التعليم الثانوي التأهيلي"; else -> "أستاذ(ة)"
+        }
+    }
+    private fun quandAr(t: JSONObject): String { val hm = t.s("heureDebut").ifEmpty { t.s("heure") }; return "يوم " + dateAr(t.s("echeance")) + (if (hm.isEmpty()) "" else " على الساعة " + heureAr(hm)) }
+
+    /** Convocation du candidat (استدعاء لاجتياز مقابلة لأجل الترسيم), même modèle que le carnet web et Mac. */
+    fun convocationCandidatHtml(ctx: Context, t: JSONObject): String {
+        val e = Store.byId("enseignants", t.s("enseignantId"))
+        val etab = tEtabAr(t.s("etablissementId").ifEmpty { e?.s("etablissementId") ?: "" }, taskEtabName(t))
+        val b = header(ctx, true) + CV_CSS +
+            "<div class=\"cv-to\"><p>إلى</p><p>السيد(ة) : ${h(tNomAr(t.s("enseignantId"), taskEnsName(t)))}</p><p>رقم التأجير : ${h(e?.s("ppr") ?: "")}</p>" +
+            "<p>الإطار : ${h(cadreAr(e))}</p><p>التخصص : ${h(matAr())}</p><p>تحت إشراف السيد(ة) : مدير(ة) ${h(etab)}</p></div>" +
+            "<p class=\"cv-obj\"><u>الموضوع</u> : استدعاء لاجتياز مقابلة لأجل الترسيم.</p>" + refsHtml() + SALUT +
+            "<p>وبعد، فعلاقة بالموضوع والمرجع المشار إليهما أعلاه، يشرفني إخباركم أنكم مدعوون لاجتياز مقابلة لأجل الترسيم وفق ما هو محدد في قرار وزير التربية الوطنية والتعليم الأولي والرياضة المشار إليه في المرجع أعلاه، وذلك ${h(quandAr(t))} ب${h(etab)}.</p>" +
+            "<p>للإشارة فإن مقابلة الترسيم ستشتمل على :</p><p>✓ تقديم ومناقشة درس؛<br>✓ مناقشة الملف التربوي؛<br>✓ تقييم الملف الإداري.</p>" +
+            "<p class=\"cv-salut\">وتقبلوا أزكى التحيات، والسلام.</p>" + DIRECTEUR
+        return page(b, true)
+    }
+
+    /** Convocations des membres du jury (تكليف بمهمة) : une page par membre, avec toutes ses séances du mois. */
+    fun convocationsJuryHtml(ctx: Context, t: JSONObject): String {
+        val all = tituTasks(t.s("echeance").ifEmpty { LocalDate.now().toString() }.take(7))
+        fun key(m: JSONObject) = m.s("enseignantId").ifEmpty { norm(m.s("nom")) }
+        val pages = t.arr("jury").filter { it.s("nom").isNotBlank() }.mapIndexed { idx, m ->
+            val e = Store.byId("enseignants", m.s("enseignantId"))
+            val mine = all.filter { x -> x.arr("jury").any { key(it) == key(m) } }
+            val rows = mine.mapIndexed { i, x ->
+                listOf("${i + 1}", tEtabAr(x.s("etablissementId"), taskEtabName(x)), tNomAr(x.s("enseignantId"), taskEnsName(x)), Store.byId("enseignants", x.s("enseignantId"))?.s("ppr") ?: "",
+                    dateAr(x.s("echeance")), heureAr(x.s("heureDebut").ifEmpty { x.s("heure") }),
+                    x.arr("jury").filter { it.s("nom").isNotBlank() }.joinToString("\n") { tNomAr(it.s("enseignantId"), it.s("nom")) })
+            }
+            val ppr = e?.s("ppr") ?: ""
+            "<div class=\"${if (idx > 0) "pb" else ""}\">" + header(ctx, true) +
+                "<div class=\"cv-to\"><p>إلى :</p><p>السيد(ة) : ${h(tNomAr(m.s("enseignantId"), m.s("nom")))}${if (ppr.isEmpty()) "" else " (رت : ${h(ppr)})"}</p>" +
+                "<p>${h(cadreAr(e))} - مادة ${h(matAr())}</p><p>على يد السيد(ة) مدير(ة) ${h(tEtabAr(m.s("etablissementId").ifEmpty { e?.s("etablissementId") ?: "" }, m.s("etablissementNom")))}</p></div>" +
+                "<p class=\"cv-obj\"><u>الموضوع</u> : تكليف بمهمة</p>" + refsHtml() + SALUT +
+                "<p>وبعد، فعلاقة بالموضوع والمرجع المشار إليهما أعلاه، يشرفني إخباركم أنه تقرر تكليفكم بعضوية لجنة إجراء مقابلات الترسيم الخاصة بالأساتذة المتمرنين - مادة ${h(matAr())}، المزمع تنظيمها وفق الجدولة الزمنية الآتية :</p>" +
+                table(listOf("ر.ت", "مركز اللجنة", "الأستاذ(ة) المقترح(ة) للترسيم", "رقم التأجير", "التاريخ", "التوقيت", "أسماء الأساتذة أعضاء لجنة الترسيم"), rows, listOf(6, 18, 17, 11, 17, 10, 21)) +
+                "<p>مع متمنياتي لكم بالتوفيق في هذه المهمة.</p><p class=\"cv-salut\">مع أزكى التحيات، والسلام.</p>" + DIRECTEUR + "</div>"
+        }
+        return page(CV_CSS + pages.joinToString(""), true)
+    }
+
     /** Document HTML complet (A4). */
     fun html(ctx: Context, d0: JSONObject): String {
         val d = fitted(d0)

@@ -7620,6 +7620,67 @@
     var hh = +m[1], mm = +(m[2]||0), h12 = hh>12 ? hh-12 : hh;
     return h12 + (mm ? ':'+String(mm).padStart(2,'0') : '') + ' ' + (hh<12 ? 'صباحا' : hh===12 ? 'زوالا' : 'مساء');
   }
+  /* ---- Convocations de titularisation (même modèle que le carnet Mac et Android) ----
+     Convocation du candidat (استدعاء لاجتياز مقابلة لأجل الترسيم) et convocation de chaque membre du
+     jury (تكليف بمهمة, avec toutes ses séances du mois), signées par le directeur provincial. Références
+     modifiables dans Réglages → Profil (profil.tituReferences, une par ligne). */
+  var TITU_REFS_DEFAULT = 'المرسوم رقم 2.24.140 الصادر في 13 من شعبان 1445 الموافق ل 23 فبراير 2024 في شأن النظام الأساسي الخاص بموظفي الوزارة المكلفة بالتربية الوطنية.\n'+
+    'قرار وزير التربية الوطنية والتعليم الأولي والرياضة رقم 1074.24 الصادر في 14 من شوال 1445 (23 أبريل 2024) في شأن تحديد كيفيات وإجراءات ترسيم الموظفين المتمرنين الخاضعين للنظام الأساسي الخاص بموظفي الوزارة المكلفة بالتربية الوطنية.\n'+
+    'المذكرة الوزارية تحت عدد 206/24 بتاريخ 29 يوليوز 2024.';
+  function tituCadreAr(e){
+    if(!e) return 'أستاذ(ة)';
+    if(/[\u0600-\u06FF]/.test(e.cadre||'')) return e.cadre;
+    var et = e.etablissementId ? state.etablissements.find(function(x){ return x.id===e.etablissementId; }) : null;
+    var c = e.cycleEns || (et && et.cycle) || '';
+    return c==='primaire' ? 'أستاذ(ة) التعليم الابتدائي' : c==='college' ? 'أستاذ(ة) التعليم الثانوي الإعدادي' : (c==='qualifiant'||c==='college_qualifiant') ? 'أستاذ(ة) التعليم الثانوي التأهيلي' : 'أستاذ(ة)';
+  }
+  function tituConvBlocks(toLines, objet, bodyBlocks){
+    var pf = offProfil();
+    var refs = String(pf.tituReferences||TITU_REFS_DEFAULT).split('\n').map(function(x){ return x.trim().replace(/^-\s*/, ''); }).filter(Boolean);
+    var blocks = offHeaderLogo('lettre', 100, 'center').concat(toLines.map(function(l, i){ return P([R(l,{b:true})], {size:12.5, align:'center', after:2, before: i===0 ? 8 : 0}); }), [
+      P([R('الموضوع',{b:true}), R(' : '+objet,{b:true})], {size:14, before:12, after:6}),
+      { t:'table', border:false, cols:[13,87], rows:[{ cells:[ C([P([R('المرجع :',{b:true})], {size:12.5})]), C(refs.map(function(r){ return P('- '+r, {size:11, align:'justify', after:2}); })) ] }] },
+      P([R('سلام تام بوجود مولانا الإمام المؤيد بالله',{b:true})], {size:13.5, align:'center', before:8, after:8})
+    ], bodyBlocks, [ P([R('المدير(ة) الإقليمي(ة)',{b:true})], {size:13, align:'left', before:18}) ]);
+    var off = { type:'convocation_titularisation', rtl:true, margin:15, size:12.5, fontCss:"Arial,'Traditional Arabic',sans-serif", fontDocx:'Arial', blocks: blocks };
+    applyDocFonts(off);
+    return off;
+  }
+  function tituQuandAr(t){ var hm = t.heureDebut||t.heure||''; return 'يوم '+dateLongueAr(t.echeance)+(hm ? ' على الساعة '+heureAr(hm) : ''); }
+  function offConvCandidat(t){
+    var pf = offProfil(), e = t.enseignantId ? state.enseignants.find(function(x){ return x.id===t.enseignantId; }) : null;
+    var etab = etabNameLang('ar', t.etablissementId || (e && e.etablissementId), t.etablissementNom);
+    return tituConvBlocks(['إلى', 'السيد(ة) : '+ensNameLang('ar', t.enseignantId, t.enseignantNom), 'رقم التأجير : '+((e && e.ppr)||''),
+      'الإطار : '+tituCadreAr(e), 'التخصص : '+(pf.matiereAr||'اللغة الفرنسية'), 'تحت إشراف السيد(ة) : مدير(ة) '+etab],
+      'استدعاء لاجتياز مقابلة لأجل الترسيم.', [
+      P('وبعد، فعلاقة بالموضوع والمرجع المشار إليهما أعلاه، يشرفني إخباركم أنكم مدعوون لاجتياز مقابلة لأجل الترسيم وفق ما هو محدد في قرار وزير التربية الوطنية والتعليم الأولي والرياضة المشار إليه في المرجع أعلاه، وذلك '+tituQuandAr(t)+' ب'+etab+'.', {size:12.5, align:'justify', after:6}),
+      P('للإشارة فإن مقابلة الترسيم ستشتمل على :', {size:12.5, after:2}),
+      P('✓ تقديم ومناقشة درس؛', {size:12.5}), P('✓ مناقشة الملف التربوي؛', {size:12.5}), P('✓ تقييم الملف الإداري.', {size:12.5, after:8}),
+      P([R('وتقبلوا أزكى التحيات، والسلام.',{b:true})], {size:13, align:'center'})
+    ]);
+  }
+  function offConvJury(t, i){
+    var pf = offProfil(), m = (t.jury||[])[i] || {};
+    var key = m.enseignantId || (m.nom||'').trim().toLowerCase();
+    var e = m.enseignantId ? state.enseignants.find(function(x){ return x.id===m.enseignantId; }) : null;
+    var mine = tituTasksOfMonth((t.echeance||todayStr()).slice(0,7)).filter(function(x){
+      return (x.jury||[]).some(function(j){ return j && (j.enseignantId || (j.nom||'').trim().toLowerCase())===key; }); });
+    var cell = function(v){ return C(String(v||'').split('\n').map(function(x){ return P(x, {size:10.5, align:'center'}); })); };
+    var head = function(v){ return C([P([R(v,{b:true})], {size:10.5, align:'center'})], {shade:'F2F2F2'}); };
+    var rows = [{ cells: ['ر.ت','مركز اللجنة','الأستاذ(ة) المقترح(ة) للترسيم','رقم التأجير','التاريخ','التوقيت','أسماء الأساتذة أعضاء لجنة الترسيم'].map(head) }]
+      .concat(mine.map(function(x, k){ var c = x.enseignantId ? state.enseignants.find(function(y){ return y.id===x.enseignantId; }) : null;
+        return { cells:[ cell(k+1), cell(etabNameLang('ar', x.etablissementId, x.etablissementNom)), cell(ensNameLang('ar', x.enseignantId, x.enseignantNom)), cell(c ? c.ppr : ''),
+          cell(x.echeance ? dateLongueAr(x.echeance) : ''), cell(heureAr(x.heureDebut||x.heure)),
+          cell((x.jury||[]).filter(function(j){ return j && (j.nom||'').trim(); }).map(function(j){ return ensNameLang('ar', j.enseignantId, j.nom); }).join('\n')) ] }; }));
+    var mat = pf.matiereAr||'اللغة الفرنسية';
+    return tituConvBlocks(['إلى :', 'السيد(ة) : '+ensNameLang('ar', m.enseignantId, m.nom)+(e && e.ppr ? ' (رت : '+e.ppr+')' : ''), tituCadreAr(e)+' - مادة '+mat,
+      'على يد السيد(ة) مدير(ة) '+etabNameLang('ar', m.etablissementId || (e && e.etablissementId), m.etablissementNom)], 'تكليف بمهمة', [
+      P('وبعد، فعلاقة بالموضوع والمرجع المشار إليهما أعلاه، يشرفني إخباركم أنه تقرر تكليفكم بعضوية لجنة إجراء مقابلات الترسيم الخاصة بالأساتذة المتمرنين - مادة '+mat+'، المزمع تنظيمها وفق الجدولة الزمنية الآتية :', {size:12.5, align:'justify', after:6}),
+      { t:'table', border:true, cols:[6,18,17,11,17,10,21], rows: rows },
+      P('مع متمنياتي لكم بالتوفيق في هذه المهمة.', {size:12.5, before:8}),
+      P([R('مع أزكى التحيات، والسلام.',{b:true})], {size:13, align:'center', before:4})
+    ]);
+  }
   function offPlanningTitu(ym){
     var pf = offProfil(), list = tituTasksOfMonth(ym);
     var ensRec = function(id){ return id ? state.enseignants.find(function(x){ return x.id===id; }) : null; };
@@ -9502,7 +9563,12 @@
       (t.classe ? '<br>Classe observée : '+esc(t.classe) : '')+'</div>'+
       '<div class="section-label">Planification du mois — جدولة امتحان التأهيل المهني ('+tituTasksOfMonth((t.echeance||todayStr()).slice(0,7)).length+' titularisation(s))</div>'+
       '<div class="setup-actions" style="margin-bottom:12px;"><button class="btn ghost sm" data-tituplan="print" type="button">Imprimer</button>'+
-      '<button class="btn ghost sm" data-tituplan="pdf" type="button">PDF</button><button class="btn ghost sm" data-tituplan="docx" type="button">Word</button></div>';
+      '<button class="btn ghost sm" data-tituplan="pdf" type="button">PDF</button><button class="btn ghost sm" data-tituplan="docx" type="button">Word</button></div>'+
+      '<div class="section-label">Convocations</div>'+
+      [{w:'cand', l:'Candidat(e) — استدعاء'}].concat(jury.map(function(m){ return {w:String((t.jury||[]).indexOf(m)), l:'Jury : '+m.nom+' — تكليف بمهمة'}; })).map(function(c){
+        return '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;"><span style="flex:1;min-width:150px;font-size:12.5px;">'+esc(c.l)+'</span>'+
+          ['print','pdf','docx'].map(function(k){ return '<button class="btn ghost sm" data-tituconv="'+c.w+'" data-kind="'+k+'" type="button">'+({print:'Imprimer',pdf:'PDF',docx:'Word'})[k]+'</button>'; }).join('')+'</div>';
+      }).join('')+'<div style="height:6px"></div>';
   }
   function taskModalHtml(idx){
     var t = state.draftTask;
@@ -9764,6 +9830,7 @@
         '<div class="field"><label for="pNomSig">Nom tel qu\'il apparaît sur le rapport d\'inspection</label><input type="text" id="pNomSig" value="'+esc(p.nomSignature||DEFAULT_PROFIL.nomSignature)+'" placeholder="M. Prénom NOM"></div>'+
         '<div class="field-row"><div class="field"><label for="pNomAr">الاسم الكامل</label><input type="text" id="pNomAr" dir="rtl" value="'+esc(p.nomAr||DEFAULT_PROFIL.nomAr)+'"></div>'+
         '<div class="field"><label for="pMatAr">المادة</label><input type="text" id="pMatAr" dir="rtl" value="'+esc(p.matiereAr||DEFAULT_PROFIL.matiereAr)+'"></div></div>'+
+        '<div class="field"><label for="pTituRefs">المرجع — convocations de titularisation <span style="font-weight:400;color:var(--ink-faint);">(une référence par ligne)</span></label><textarea id="pTituRefs" dir="rtl" rows="4">'+esc(p.tituReferences||TITU_REFS_DEFAULT)+'</textarea></div>'+
         '<div class="field-row"><div class="field"><label for="pCycleAr">السلك</label><input type="text" id="pCycleAr" dir="rtl" value="'+esc(p.cycleAr||'')+'" placeholder="الثانوي الإعدادي / الثانوي التأهيلي"></div>'+
         '<div class="field"><label for="pAcadAr">الجهة</label><input type="text" id="pAcadAr" dir="rtl" value="'+esc(p.academieAr||DEFAULT_PROFIL.academieAr)+'"></div>'+
         '<div class="field"><label for="pProvAr">المديرية الإقليمية</label><input type="text" id="pProvAr" dir="rtl" value="'+esc(p.provinceAr||DEFAULT_PROFIL.provinceAr)+'"></div></div>'+
@@ -11705,6 +11772,17 @@
       b.disabled = true;
       (kind==='pdf' ? downloadOfficialPdf(off, base, null) : downloadOfficialDocx(off, base, null)).then(function(){ b.disabled = false; }, function(){ b.disabled = false; toast('Échec de la génération.'); });
     }; });
+    document.querySelectorAll('[data-tituconv]').forEach(function(b){ b.onclick = function(){
+      var m = state.modalStack[state.modalStack.length-1], t = m && state.tasks.find(function(x){ return x.id===m.taskId; });
+      if(!t) return;
+      var w = b.getAttribute('data-tituconv'), kind = b.getAttribute('data-kind');
+      var off = w==='cand' ? offConvCandidat(t) : offConvJury(t, +w);
+      var who = w==='cand' ? (t.enseignantNom||ensName(t.enseignantId)) : ((t.jury||[])[+w]||{}).nom;
+      var base = safeFileName((w==='cand' ? 'Convocation_titularisation_' : 'Convocation_jury_')+(who||''));
+      if(kind==='print'){ printOfficial(off); return; }
+      b.disabled = true;
+      (kind==='pdf' ? downloadOfficialPdf(off, base, t.id) : downloadOfficialDocx(off, base, t.id)).then(function(){ b.disabled = false; }, function(){ b.disabled = false; toast('Échec de la génération.'); });
+    }; });
     var stepper = $('wfStepper');
     if(stepper) stepper.querySelectorAll('.step').forEach(function(b){
       b.onclick = function(){
@@ -12332,7 +12410,7 @@
       el=$('pMatiere'); if(el) p.matiere=el.value; el=$('pNumRem'); if(el) p.numRemuneration=el.value;
       el=$('pAcademie'); if(el) p.academieRegionale=el.value; el=$('pProvince'); if(el) p.province=el.value;
       el=$('pNbEncadres'); if(el) p.nbEncadres=el.value;
-      el=$('pNomSig'); if(el) p.nomSignature=el.value; el=$('pNomAr'); if(el) p.nomAr=el.value; el=$('pMatAr'); if(el) p.matiereAr=el.value;
+      el=$('pNomSig'); if(el) p.nomSignature=el.value; el=$('pNomAr'); if(el) p.nomAr=el.value; el=$('pMatAr'); if(el) p.matiereAr=el.value; el=$('pTituRefs'); if(el) p.tituReferences=el.value;
       el=$('pCycleAr'); if(el) p.cycleAr=el.value; el=$('pAcadAr'); if(el) p.academieAr=el.value; el=$('pProvAr'); if(el) p.provinceAr=el.value;
       el=$('pPiedAr'); if(el) p.piedPageAr=el.value;
     }

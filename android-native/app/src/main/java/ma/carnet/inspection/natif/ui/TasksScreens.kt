@@ -298,6 +298,13 @@ fun TaskDetailScreen(id: String) {
                 OutlinedButton(onClick = { showHtml("Planification des titularisations " + ym, Docs.planningTitularisationHtml(ctxP, ym)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                     Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text("Planification du mois — جدولة (${Docs.tituTasks(ym).size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                OutlinedButton(onClick = { showHtml("Convocation titularisation " + taskEnsName(t), Docs.convocationCandidatHtml(ctxP, t)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text("Convocation du candidat — استدعاء", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (t.arr("jury").any { it.s("nom").isNotBlank() })
+                    OutlinedButton(onClick = { showHtml("Convocations jury " + taskEnsName(t), Docs.convocationsJuryHtml(ctxP, t)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text("Convocations des membres du jury — تكليف بمهمة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
             }
             TaskDocsSection(t)
             AttachmentsSection("tasks", id)
