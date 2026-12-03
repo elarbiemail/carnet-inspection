@@ -293,10 +293,14 @@ fun TaskDetailScreen(id: String) {
                     InfoRow("Décision", Ref.TITU_DECISIONS[t.s("decision")] ?: "")
                     InfoRow("Classe observée", t.s("classe"))
                 }
-                val ym = t.s("echeance").ifEmpty { LocalDate.now().toString() }.take(7)
+                val sess = Docs.tituSession(t)
                 val ctxP = LocalContext.current
-                OutlinedButton(onClick = { showHtml("Planification des titularisations " + ym, Docs.planningTitularisationHtml(ctxP, ym)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                    Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text("Planification du mois — جدولة (${Docs.tituTasks(ym).size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Session ${Docs.tituSessionLabel(sess)} — ${sess.size} candidat(e)(s)", color = InkFaint, fontSize = 12.5.sp, modifier = Modifier.padding(top = 6.dp))
+                OutlinedButton(onClick = { showHtml("Planification de la session de titularisation", Docs.planningTitularisationHtml(ctxP, sess, t.s("echeance").take(4))) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text("Planification de la session — جدولة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(onClick = { showHtml("Récapitulatif de la session de titularisation", Docs.recapTitularisationHtml(ctxP, sess), true) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text("Récapitulatif de la session (notes, décisions)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(onClick = { showHtml("Convocation titularisation " + taskEnsName(t), Docs.convocationCandidatHtml(ctxP, t)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                     Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text("Convocation du candidat — استدعاء", maxLines = 1, overflow = TextOverflow.Ellipsis)

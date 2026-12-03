@@ -279,9 +279,48 @@ object Docs {
     }
 
     /** Planification du mois, même modèle que le carnet web et Mac : stagiaires (date, heure, jury), puis membres des jurys et leurs dates de passage. */
-    fun planningTitularisationHtml(ctx: Context, ym: String): String {
+    /** Session de titularisation d'une tâche : titularisations rapprochées (≤ 30 jours entre deux dates consécutives), même sur deux mois. */
+    fun tituSession(t: JSONObject): List<JSONObject> {
+        val all = Store.list("tasks").filter { Ref.type(it) == "titularisation" && parseDate(it.s("echeance")) != null }
+            .sortedWith(compareBy({ it.s("echeance") }, { it.s("heureDebut").ifEmpty { it.s("heure") } }))
+        val groups = mutableListOf<MutableList<JSONObject>>()
+        for (x in all) {
+            val last = groups.lastOrNull()?.lastOrNull()
+            val gap = if (last == null) 999L else java.time.temporal.ChronoUnit.DAYS.between(parseDate(last.s("echeance")), parseDate(x.s("echeance")))
+            if (last != null && gap <= 30) groups.last().add(x) else groups.add(mutableListOf(x))
+        }
+        val ref = parseDate(t.s("echeance"))
+        return groups.firstOrNull { g -> g.any { it.s("id") == t.s("id") } }
+            ?: groups.firstOrNull { g -> ref != null && g.any { kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(ref, parseDate(it.s("echeance")))) <= 30 } }
+            ?: listOf(t)
+    }
+    fun tituSessionLabel(list: List<JSONObject>): String {
+        val ds = list.map { it.s("echeance") }.filter { it.isNotEmpty() }.sorted()
+        if (ds.isEmpty()) return ""
+        return if (ds.first() == ds.last()) "le " + fmtDate(ds.first()) else "du " + fmtDate(ds.first()) + " au " + fmtDate(ds.last())
+    }
+
+    /** Récapitulatif de la session (même tableau que le carnet Mac et web) : candidat, PPR, matière, établissement, date, jury, note, décision. */
+    fun recapTitularisationHtml(ctx: Context, list: List<JSONObject>): String {
         val p = Store.profil()
-        val list = tituTasks(ym)
+        val rows = list.mapIndexed { i, t ->
+            val e = Store.byId("enseignants", t.s("enseignantId"))
+            listOf("${i + 1}", taskEnsName(t), e?.s("ppr") ?: "", e?.s("matiere") ?: "", taskEtabName(t), fmtDate(t.s("echeance")) + t.s("heureDebut").let { if (it.isEmpty()) "" else " $it" },
+                t.arr("jury").filter { it.s("nom").isNotBlank() }.joinToString("\n") { it.s("nom") },
+                t.s("noteTitularisation").let { if (it.isEmpty()) "" else "$it/20" },
+                Ref.TITU_DECISIONS[t.s("decision")] ?: (if (Ref.statut(t) in Ref.DONE) "—" else "À venir"))
+        }
+        fun n(k: String) = list.count { it.s("decision") == k }
+        val body = header(ctx, false) + "<h1>Récapitulatif de la session de titularisation — ${h(tituSessionLabel(list))}</h1>" +
+            table(listOf("N°", "Enseignant(e)", "PPR", "Matière", "Établissement", "Date", "Membres du jury", "Note", "Décision"), rows, listOf(4, 16, 8, 9, 15, 10, 22, 6, 10)) +
+            "<p class=\"b\">Total : ${list.size} — Admis(e)s : ${n("admis")} — Ajourné(e)s : ${n("ajourne")} — Reportées : ${n("reporte")} — Sans décision : ${list.count { it.s("decision").isEmpty() }}</p>" +
+            "<p style=\"text-align:right\">Fait à ${h(p.s("province").ifEmpty { "Sefrou" })}, le ${h(fmtDate(LocalDate.now().toString()))}</p>" +
+            signature(ctx, false, p.s("nomSignature").ifEmpty { "L'inspecteur(trice) pédagogique" })
+        return page(body, false, landscape = true)
+    }
+
+    fun planningTitularisationHtml(ctx: Context, list: List<JSONObject>, year: String): String {
+        val p = Store.profil()
         fun nomAr(id: String, fb: String) = Store.byId("enseignants", id)?.let { it.s("nomAr").ifEmpty { it.s("nom") } } ?: fb
         fun etabAr(id: String, fb: String) = Store.byId("etablissements", id)?.let { it.s("nomAr").ifEmpty { it.s("nom") } } ?: fb
         val rows = list.mapIndexed { i, t ->
@@ -303,7 +342,7 @@ object Docs {
         val ncom = maxOf(1, members.values.maxOfOrNull { it.dates.size } ?: 1)
         val mRows = members.values.map { m -> val ds = m.dates.sorted(); listOf(m.nom, m.ppr, m.etab) + (0 until ncom).map { k -> ds.getOrNull(k)?.let { dateAr(it) } ?: "" } }
         val body = header(ctx, true) +
-            "<h1>جدولة امتحان التأهيل المهني ${h(ym.take(4))}</h1><p style=\"text-align:center;font-weight:bold;margin-top:-2mm\">مادة : ${h(p.s("matiereAr").ifEmpty { "اللغة الفرنسية" })}</p>" +
+            "<h1>جدولة امتحان التأهيل المهني ${h(year)}</h1><p style=\"text-align:center;font-weight:bold;margin-top:-2mm\">مادة : ${h(p.s("matiereAr").ifEmpty { "اللغة الفرنسية" })}</p>" +
             table(listOf("الرقم الترتيبي", "الاسم والنسب", "رقم التأجير", "المؤسسة", "التاريخ", "التوقيت", "أعضاء اللجنة"), rows, listOf(8, 17, 10, 19, 17, 10, 19)) +
             "<h2 style=\"margin-top:6mm\">أعضاء اللجن</h2>" +
             table(listOf("الأستاذ(ة)", "رقم التأجير", "المؤسسة") + (1..ncom).map { "لجنة $it" }, mRows) +
@@ -355,7 +394,7 @@ object Docs {
 
     /** Convocations des membres du jury (تكليف بمهمة) : une page par membre, avec toutes ses séances du mois. */
     fun convocationsJuryHtml(ctx: Context, t: JSONObject): String {
-        val all = tituTasks(t.s("echeance").ifEmpty { LocalDate.now().toString() }.take(7))
+        val all = tituSession(t)
         fun key(m: JSONObject) = m.s("enseignantId").ifEmpty { norm(m.s("nom")) }
         val pages = t.arr("jury").filter { it.s("nom").isNotBlank() }.mapIndexed { idx, m ->
             val e = Store.byId("enseignants", m.s("enseignantId"))
@@ -448,7 +487,7 @@ object Docs {
                 if (type == "lettre_information" && inv.isNotEmpty()) sb.append("<h2>الأساتذة المدعوون</h2>").append(table(listOf("الاسم الكامل", "رقم التأجير", "المؤسسة"),
                     inv.map { val e = Store.byId("enseignants", it.s("enseignantId")); listOf(e?.s("nomAr")?.ifEmpty { e.s("nom") } ?: it.s("nom"), it.s("ppr").ifEmpty { e?.s("ppr") ?: "" }, etabName(e?.s("etablissementId")).ifEmpty { it.s("etablissementNom") }) }))
                 if (type == "lettre_information" && Ref.type(task) == "titularisation") {
-                    val rows = tituTasks(task.s("echeance").ifEmpty { LocalDate.now().toString() }.take(7)).mapIndexed { i, x ->
+                    val rows = tituSession(task).mapIndexed { i, x ->
                         listOf("${i + 1}", tEtabAr(x.s("etablissementId"), taskEtabName(x)), tNomAr(x.s("enseignantId"), taskEnsName(x)), Store.byId("enseignants", x.s("enseignantId"))?.s("ppr") ?: "",
                             dateAr(x.s("echeance")), heureAr(x.s("heureDebut").ifEmpty { x.s("heure") }),
                             x.arr("jury").filter { it.s("nom").isNotBlank() }.joinToString("\n") { tNomAr(it.s("enseignantId"), it.s("nom")) })
