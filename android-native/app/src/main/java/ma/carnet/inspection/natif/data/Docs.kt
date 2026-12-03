@@ -259,6 +259,53 @@ object Docs {
         "<!DOCTYPE html><html dir=\"${if (rtl) "rtl" else "ltr"}\" lang=\"${if (rtl) "ar" else "fr"}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><style>$CSS\n" + Fonts.css(rtl) +
             (if (landscape) "\n@page { size: A4 landscape; margin: 12mm; }" else "") + "</style></head><body>$body</body></html>"
 
+    // ---------- planification des titularisations (« جدولة امتحان التأهيل المهني ») ----------
+    /** Tâches de titularisation d'un mois (« AAAA-MM »), par date puis heure. */
+    fun tituTasks(ym: String): List<JSONObject> = Store.list("tasks").filter { Ref.type(it) == "titularisation" && it.s("echeance").startsWith(ym) }
+        .sortedWith(compareBy({ it.s("echeance") }, { it.s("heureDebut").ifEmpty { it.s("heure") } }))
+
+    /** « 10:00 » → « 10 صباحا », « 14:30 » → « 2:30 مساء ». */
+    fun heureAr(hm: String): String {
+        val m = Regex("^(\\d{1,2})(?::(\\d{2}))?").find(hm) ?: return hm
+        val hh = m.groupValues[1].toInt(); val mm = m.groupValues[2].toIntOrNull() ?: 0
+        val h12 = if (hh > 12) hh - 12 else hh
+        return "$h12" + (if (mm > 0) ":" + "%02d".format(mm) else "") + " " + (if (hh < 12) "صباحا" else if (hh == 12) "زوالا" else "مساء")
+    }
+
+    /** Planification du mois, même modèle que le carnet web et Mac : stagiaires (date, heure, jury), puis membres des jurys et leurs dates de passage. */
+    fun planningTitularisationHtml(ctx: Context, ym: String): String {
+        val p = Store.profil()
+        val list = tituTasks(ym)
+        fun nomAr(id: String, fb: String) = Store.byId("enseignants", id)?.let { it.s("nomAr").ifEmpty { it.s("nom") } } ?: fb
+        fun etabAr(id: String, fb: String) = Store.byId("etablissements", id)?.let { it.s("nomAr").ifEmpty { it.s("nom") } } ?: fb
+        val rows = list.mapIndexed { i, t ->
+            val e = Store.byId("enseignants", t.s("enseignantId"))
+            val jury = t.arr("jury").filter { it.s("nom").isNotBlank() }.map { nomAr(it.s("enseignantId"), it.s("nom")) }
+            listOf("${i + 1}", nomAr(t.s("enseignantId"), taskEnsName(t)), e?.s("ppr") ?: "", etabAr(t.s("etablissementId"), taskEtabName(t)),
+                dateAr(t.s("echeance")), heureAr(t.s("heureDebut").ifEmpty { t.s("heure") }), jury.joinToString("\n"))
+        }
+        data class Member(val nom: String, val ppr: String, val etab: String, val dates: MutableList<String>)
+        val members = linkedMapOf<String, Member>()
+        list.forEach { t ->
+            t.arr("jury").filter { it.s("nom").isNotBlank() }.forEach { m ->
+                val key = m.s("enseignantId").ifEmpty { norm(m.s("nom")) }
+                val e = Store.byId("enseignants", m.s("enseignantId"))
+                val mb = members.getOrPut(key) { Member(nomAr(m.s("enseignantId"), m.s("nom")), e?.s("ppr") ?: "", etabAr(m.s("etablissementId").ifEmpty { e?.s("etablissementId") ?: "" }, m.s("etablissementNom")), mutableListOf()) }
+                if (t.s("echeance").isNotEmpty() && t.s("echeance") !in mb.dates) mb.dates.add(t.s("echeance"))
+            }
+        }
+        val ncom = maxOf(1, members.values.maxOfOrNull { it.dates.size } ?: 1)
+        val mRows = members.values.map { m -> val ds = m.dates.sorted(); listOf(m.nom, m.ppr, m.etab) + (0 until ncom).map { k -> ds.getOrNull(k)?.let { dateAr(it) } ?: "" } }
+        val body = header(ctx, true) +
+            "<h1>جدولة امتحان التأهيل المهني ${h(ym.take(4))}</h1><p style=\"text-align:center;font-weight:bold;margin-top:-2mm\">مادة : ${h(p.s("matiereAr").ifEmpty { "اللغة الفرنسية" })}</p>" +
+            table(listOf("الرقم الترتيبي", "الاسم والنسب", "رقم التأجير", "المؤسسة", "التاريخ", "التوقيت", "أعضاء اللجنة"), rows, listOf(8, 17, 10, 19, 17, 10, 19)) +
+            "<h2 style=\"margin-top:6mm\">أعضاء اللجن</h2>" +
+            table(listOf("الأستاذ(ة)", "رقم التأجير", "المؤسسة") + (1..ncom).map { "لجنة $it" }, mRows) +
+            "<p style=\"text-align:left\">حرر ب${h(p.s("provinceAr").ifEmpty { "صفرو" })} في : ${h(dateAr(java.time.LocalDate.now().toString()))}</p>" +
+            signature(ctx, true, "المفتش(ة) التربوي(ة) : " + p.s("nomAr").ifEmpty { p.s("nomSignature") })
+        return page(body, true)
+    }
+
     /** Document HTML complet (A4). */
     fun html(ctx: Context, d0: JSONObject): String {
         val d = fitted(d0)

@@ -7607,6 +7607,64 @@
     ]);
     return { type:'rapport_formation', rtl:true, margin:15, size:12, fontCss:"Arial,'Traditional Arabic',sans-serif", fontDocx:'Arial', blocks: blocks };
   }
+  /* ---- Planification des titularisations du mois (« جدولة امتحان التأهيل المهني ») ----
+     Même modèle que le carnet Mac et Android : tableau des stagiaires (rang, nom, PPR, établissement,
+     date, heure, membres du jury), puis tableau des membres des jurys avec leurs dates de passage
+     (une colonne par commission). Construit à partir des tâches « titularisation » du mois. */
+  function tituTasksOfMonth(ym){
+    return state.tasks.filter(function(t){ return t.taskType==='titularisation' && (t.echeance||'').indexOf(ym)===0; })
+      .sort(function(a,b){ return ((a.echeance||'')+(a.heureDebut||'')).localeCompare((b.echeance||'')+(b.heureDebut||'')); });
+  }
+  function heureAr(hm){
+    var m = /^(\d{1,2})(?::(\d{2}))?/.exec(hm||''); if(!m) return hm||'';
+    var hh = +m[1], mm = +(m[2]||0), h12 = hh>12 ? hh-12 : hh;
+    return h12 + (mm ? ':'+String(mm).padStart(2,'0') : '') + ' ' + (hh<12 ? 'صباحا' : hh===12 ? 'زوالا' : 'مساء');
+  }
+  function offPlanningTitu(ym){
+    var pf = offProfil(), list = tituTasksOfMonth(ym);
+    var ensRec = function(id){ return id ? state.enseignants.find(function(x){ return x.id===id; }) : null; };
+    var cell = function(t, o){ return C(String(t||'').split('\n').map(function(x){ return P(x, {size:11, align:'center'}); }), o||{}); };
+    var head = function(t){ return C([P([R(t,{b:true})], {size:11, align:'center'})], {shade:'F2F2F2'}); };
+    var rows = [{ cells: ['الرقم الترتيبي','الاسم والنسب','رقم التأجير','المؤسسة','التاريخ','التوقيت','أعضاء اللجنة'].map(head) }];
+    var members = {}, order = [];
+    list.forEach(function(t, i){
+      var e = ensRec(t.enseignantId);
+      var jury = (t.jury||[]).filter(function(m){ return m && (m.nom||'').trim(); });
+      rows.push({ cells:[ cell(i+1), cell(ensNameLang('ar', t.enseignantId, t.enseignantNom)), cell(e ? e.ppr : ''),
+        cell(etabNameLang('ar', t.etablissementId, t.etablissementNom)), cell(t.echeance ? dateLongueAr(t.echeance) : ''),
+        cell(heureAr(t.heureDebut||t.heure)), cell(jury.map(function(m){ return ensNameLang('ar', m.enseignantId, m.nom); }).join('\n')) ] });
+      jury.forEach(function(m){
+        var k = m.enseignantId || m.nom.trim().toLowerCase(), me = ensRec(m.enseignantId);
+        if(!members[k]){ members[k] = { nom: ensNameLang('ar', m.enseignantId, m.nom), ppr: me ? (me.ppr||'') : '',
+          etab: etabNameLang('ar', m.etablissementId || (me && me.etablissementId), m.etablissementNom), dates: [] }; order.push(k); }
+        if(t.echeance && members[k].dates.indexOf(t.echeance)<0) members[k].dates.push(t.echeance);
+      });
+    });
+    if(list.length===0) rows.push({ cells:[0,1,2,3,4,5,6].map(function(){ return cell(''); }) });
+    var ncom = Math.max(1, Math.max.apply(null, [1].concat(order.map(function(k){ return members[k].dates.length; }))));
+    var mHead = ['الأستاذ(ة)','رقم التأجير','المؤسسة']; for(var c=1;c<=ncom;c++) mHead.push('لجنة '+c);
+    var mRows = [{ cells: mHead.map(head) }].concat(order.map(function(k){
+      var m = members[k], ds = m.dates.slice().sort(), cs = [cell(m.nom), cell(m.ppr), cell(m.etab)];
+      for(var j=0;j<ncom;j++) cs.push(cell(ds[j] ? dateLongueAr(ds[j]) : ''));
+      return { cells: cs };
+    }));
+    var rest = 100-46, w = Math.floor(rest/ncom), mCols = [22,12,24]; for(var j2=0;j2<ncom;j2++) mCols.push(j2===ncom-1 ? 100-58-w*(ncom-1) : w);
+    var blocks = offHeaderLogo('ministere', 100, 'center').concat([
+      P([R('الأكاديمية الجهوية للتربية والتكوين لجهة '+(pf.academieAr||'فاس مكناس'),{b:true})], {align:'center', size:11, before:2}),
+      P([R('المديرية الإقليمية '+(pf.provinceAr||'صفرو'),{b:true})], {align:'center', size:11, after:8}),
+      P([R('جدولة امتحان التأهيل المهني '+ym.slice(0,4),{b:true})], {align:'center', size:16, title:true, after:2}),
+      P([R('مادة : '+(pf.matiereAr||'اللغة الفرنسية'),{b:true})], {align:'center', size:12, after:8}),
+      { t:'table', border:true, cols:[8,17,10,19,17,10,19], rows: rows },
+      P([R('أعضاء اللجن',{b:true})], {size:13, before:14, after:4}),
+      { t:'table', border:true, cols: mCols, rows: mRows },
+      P('حرر ب'+(pf.provinceAr||'صفرو')+' في : '+dateLongueAr(todayStr()), {size:12, align:'left', before:12}),
+      P([R('المفتش(ة) التربوي(ة) : ',{b:true}), R(pf.nomAr||pf.nom||'')], {size:12, align:'left', before:4}),
+      {t:'sigimg', align:'left'}
+    ]);
+    var off = { type:'planification_titularisation', rtl:true, margin:12, size:11, fontCss:"Arial,'Traditional Arabic',sans-serif", fontDocx:'Arial', blocks: blocks };
+    applyDocFonts(off);
+    return off;
+  }
   /* Modèle officiel du document, ou null pour les types qui gardent le rendu générique. */
   function buildOfficialDoc(d, task){ var off = buildOfficialDocInner(d, task); if(off) applyDocFonts(off); return off; }
   function buildOfficialDocInner(d, task){
@@ -9441,7 +9499,10 @@
         : '<span style="color:var(--ink-faint);">Membres du jury non renseignés (Modifier la tâche).</span>')+
       (t.noteTitularisation ? '<br>Note : <b>'+esc(t.noteTitularisation)+' / 20</b>' : '')+
       (t.decision ? '<br>Décision : <b>'+esc(TITU_DECISION_LABEL[t.decision]||t.decision)+'</b>' : '')+
-      (t.classe ? '<br>Classe observée : '+esc(t.classe) : '')+'</div>';
+      (t.classe ? '<br>Classe observée : '+esc(t.classe) : '')+'</div>'+
+      '<div class="section-label">Planification du mois — جدولة امتحان التأهيل المهني ('+tituTasksOfMonth((t.echeance||todayStr()).slice(0,7)).length+' titularisation(s))</div>'+
+      '<div class="setup-actions" style="margin-bottom:12px;"><button class="btn ghost sm" data-tituplan="print" type="button">Imprimer</button>'+
+      '<button class="btn ghost sm" data-tituplan="pdf" type="button">PDF</button><button class="btn ghost sm" data-tituplan="docx" type="button">Word</button></div>';
   }
   function taskModalHtml(idx){
     var t = state.draftTask;
@@ -11636,6 +11697,14 @@
     var delBtn = $('btnDeleteTask'); if(delBtn) delBtn.onclick = function(){ recordDelete('task', state.draftTask.id).then(function(){ closeTopModal(); toast('Tâche supprimée.'); }); };
 
     /* -- task detail -- */
+    document.querySelectorAll('[data-tituplan]').forEach(function(b){ b.onclick = function(){
+      var m = state.modalStack[state.modalStack.length-1], t = m && state.tasks.find(function(x){ return x.id===m.taskId; });
+      var ym = ((t && t.echeance) || todayStr()).slice(0,7), off = offPlanningTitu(ym), kind = b.getAttribute('data-tituplan');
+      var base = safeFileName('Planification_titularisation_'+ym);
+      if(kind==='print'){ printOfficial(off); return; }
+      b.disabled = true;
+      (kind==='pdf' ? downloadOfficialPdf(off, base, null) : downloadOfficialDocx(off, base, null)).then(function(){ b.disabled = false; }, function(){ b.disabled = false; toast('Échec de la génération.'); });
+    }; });
     var stepper = $('wfStepper');
     if(stepper) stepper.querySelectorAll('.step').forEach(function(b){
       b.onclick = function(){

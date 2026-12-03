@@ -293,6 +293,11 @@ fun TaskDetailScreen(id: String) {
                     InfoRow("Décision", Ref.TITU_DECISIONS[t.s("decision")] ?: "")
                     InfoRow("Classe observée", t.s("classe"))
                 }
+                val ym = t.s("echeance").ifEmpty { LocalDate.now().toString() }.take(7)
+                val ctxP = LocalContext.current
+                OutlinedButton(onClick = { showHtml("Planification des titularisations " + ym, Docs.planningTitularisationHtml(ctxP, ym)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text("Planification du mois — جدولة (${Docs.tituTasks(ym).size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             TaskDocsSection(t)
             AttachmentsSection("tasks", id)
