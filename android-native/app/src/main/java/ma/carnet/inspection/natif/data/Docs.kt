@@ -34,7 +34,7 @@ object Docs {
         "observation_examen" to listOf("observation", "rapport", "bordereau"),
         "conception_examen" to listOf("rapport", "bordereau"),
         "validation_ts" to listOf("bordereau"),
-        "titularisation" to listOf("demande_voiture", "observation", "rapport_inspection", "bordereau"),
+        "titularisation" to listOf("lettre_information", "demande_voiture", "observation", "rapport_inspection", "bordereau"),
         "autre" to listOf("rapport", "bordereau")
     )
     val RTL = setOf("presence", "compte_rendu", "attestation", "lettre_information", "bordereau", "plan_action", "demande_voiture", "rapport_formation")
@@ -159,6 +159,12 @@ object Docs {
                 d.put("destinataire", "المدير الإقليمي").put("objet", TT_AR[Ref.type(task)] ?: task.s("titre")).put("lieu", lieu)
                 d.put("invites", JSONArray(inv.map { it }))
                 val quand = dateAr(task.s("echeance")) + (if (taskTime(task).isNotEmpty()) " على الساعة " + taskTime(task) else "")
+                if (Ref.type(task) == "titularisation") {
+                    // titularisation : la planification du mois est jointe à la lettre (tableau recalculé à chaque affichage)
+                    d.put("objet", "إجراء مقابلات الترسيم").put("invites", JSONArray())
+                    d.put("corps", "يشرفني أن أخبركم بأنه تقرر إجراء مقابلات الترسيم الخاصة بالأساتذة المتمرنين - مادة " + p.s("matiereAr").ifEmpty { "اللغة الفرنسية" } +
+                        "، وفق الجدولة الزمنية المبينة في الجدول أسفله، وذلك لاتخاذ الإجراءات اللازمة.")
+                } else
                 d.put("corps", if (inv.isNotEmpty())
                     "يشرفني أن أطلب منكم دعوة السيدات والسادة الأساتذة الواردة أسماؤهم في الجدول أسفله لحضور " + (TT_AR[Ref.type(task)] ?: "لقاء تربوي") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + "."
                 else "يشرفني أن أخبركم بأنني سأقوم ب" + (TT_AR[Ref.type(task)] ?: "زيارة تربوية") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + ".")
@@ -441,6 +447,14 @@ object Docs {
                 val inv = d.arr("invites")
                 if (type == "lettre_information" && inv.isNotEmpty()) sb.append("<h2>الأساتذة المدعوون</h2>").append(table(listOf("الاسم الكامل", "رقم التأجير", "المؤسسة"),
                     inv.map { val e = Store.byId("enseignants", it.s("enseignantId")); listOf(e?.s("nomAr")?.ifEmpty { e.s("nom") } ?: it.s("nom"), it.s("ppr").ifEmpty { e?.s("ppr") ?: "" }, etabName(e?.s("etablissementId")).ifEmpty { it.s("etablissementNom") }) }))
+                if (type == "lettre_information" && Ref.type(task) == "titularisation") {
+                    val rows = tituTasks(task.s("echeance").ifEmpty { LocalDate.now().toString() }.take(7)).mapIndexed { i, x ->
+                        listOf("${i + 1}", tEtabAr(x.s("etablissementId"), taskEtabName(x)), tNomAr(x.s("enseignantId"), taskEnsName(x)), Store.byId("enseignants", x.s("enseignantId"))?.s("ppr") ?: "",
+                            dateAr(x.s("echeance")), heureAr(x.s("heureDebut").ifEmpty { x.s("heure") }),
+                            x.arr("jury").filter { it.s("nom").isNotBlank() }.joinToString("\n") { tNomAr(it.s("enseignantId"), it.s("nom")) })
+                    }
+                    sb.append("<h2>جدولة مقابلات الترسيم</h2>").append(table(listOf("ر.ت", "المؤسسة", "الأستاذ(ة) المقترح(ة) للترسيم", "رقم التأجير", "التاريخ", "التوقيت", "أعضاء اللجنة"), rows, listOf(6, 18, 17, 11, 17, 10, 21)))
+                }
                 sb.append("<p class=\"b\" style=\"text-align:center;margin-top:5mm\">والسلام</p>")
                 sb.append(signature(ctx, true, "مفتش مادة $mat")).append("<p style=\"text-align:left\">${h(fmtDate(d.s("date")))}</p>")
             }

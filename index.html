@@ -1204,7 +1204,7 @@
     observation_examen:['observation','rapport','bordereau'],
     conception_examen:['rapport','bordereau'],
     validation_ts:['bordereau'],
-    titularisation:['demande_voiture','observation','rapport_inspection','bordereau'],
+    titularisation:['lettre_information','demande_voiture','observation','rapport_inspection','bordereau'],
     autre:['rapport','bordereau']
   };
   var DOC_TYPE_INFO = {
@@ -5130,6 +5130,12 @@
       var lieuAr = task.lieu || (task.etablissementNom || task.etablissementId ? etabNameLang('ar', task.etablissementId, task.etablissementNom||'') : '');
       var quandAr = dateLongueAr(task.echeance) + (task.heureDebut ? ' على الساعة '+task.heureDebut : '');
       var etabsInv = []; invites.forEach(function(iv){ var er = findEns(iv.enseignantId, iv.nom); var n = (iv.etablissementNom||'').trim(); if(n) n = etabNameLang('ar', er && er.etablissementId, n); if(n && etabsInv.indexOf(n)<0) etabsInv.push(n); });
+      if(task.taskType==='titularisation'){
+        /* titularisation : la lettre annonce les entretiens ; la planification du mois y est jointe
+           (tableau recalculé à chaque impression à partir des tâches, voir offLettre). */
+        base.objet = 'إجراء مقابلات الترسيم'; base.invites = [];
+        base.corps = 'يشرفني أن أخبركم بأنه تقرر إجراء مقابلات الترسيم الخاصة بالأساتذة المتمرنين - مادة '+(offProfil().matiereAr||'اللغة الفرنسية')+'، وفق الجدولة الزمنية المبينة في الجدول أسفله، وذلك لاتخاذ الإجراءات اللازمة.';
+      } else
       base.corps = invites.length
         ? 'يشرفني أن أطلب منكم دعوة السيدات والسادة الأساتذة'+(etabsInv.length ? ' '+(/[\u0600-\u06FF]/.test(etabsInv[0]) ? 'ب' : 'بـ')+etabsInv.map(bidiIso).join('، ') : '')+' الواردة أسماؤهم في اللائحة أسفله لحضور '+(TT_AR[task.taskType]||'لقاء تربوي')+(task.titre ? ' في موضوع: '+bidiIso(task.titre) : '')+' يوم '+quandAr+(lieuAr ? ' بمقر '+bidiIso(lieuAr) : '')+'.'
         : 'يشرفني أن أخبركم بأنني سأقوم ب'+(TT_AR[task.taskType]||'زيارة تربوية')+(task.enseignantNom ? ' لفائدة الأستاذ(ة) '+bidiIso(ensNameLang('ar', task.enseignantId, task.enseignantNom)) : '')+(task.etablissementNom ? ' بمؤسسة '+bidiIso(etabNameLang('ar', task.etablissementId, task.etablissementNom)) : '')+' يوم '+quandAr+'.';
@@ -7521,6 +7527,17 @@
       d.invites.forEach(function(iv){ var ensRec = findEns(iv.enseignantId, iv.nom); rr.push({ cantSplit:true, cells:[ C([P(ensNameLang('ar', iv.enseignantId, iv.nom||''),{size:13})]), C([P(iv.ppr||'',{size:13, align:'center'})]), C([P(etabNameLang('ar', ensRec && ensRec.etablissementId, iv.etablissementNom||''),{size:13})]) ] }); });
       blocks.push(P([R('الأساتذة المدعوون',{b:true})], {size:14, before:8, after:4}));
       blocks.push({ t:'table', border:true, cols:[40,20,40], rows: rr });
+    }
+    if(task && task.taskType==='titularisation'){
+      var tl = tituTasksOfMonth((task.echeance||todayStr()).slice(0,7));
+      var tc = function(v, b){ return C(String(v||'').split('\n').map(function(x){ return P(b ? [R(x,{b:true})] : x, {size:12, align:'center'}); })); };
+      var tr = [{ cells: ['ر.ت','المؤسسة','الأستاذ(ة) المقترح(ة) للترسيم','رقم التأجير','التاريخ','التوقيت','أعضاء اللجنة'].map(function(h){ return tc(h, true); }) }]
+        .concat(tl.map(function(x, k){ var c = x.enseignantId ? state.enseignants.find(function(y){ return y.id===x.enseignantId; }) : null;
+          return { cantSplit:true, cells:[ tc(k+1), tc(etabNameLang('ar', x.etablissementId, x.etablissementNom)), tc(ensNameLang('ar', x.enseignantId, x.enseignantNom)), tc(c ? c.ppr : ''),
+            tc(x.echeance ? dateLongueAr(x.echeance) : ''), tc(heureAr(x.heureDebut||x.heure)),
+            tc((x.jury||[]).filter(function(j){ return j && (j.nom||'').trim(); }).map(function(j){ return ensNameLang('ar', j.enseignantId, j.nom); }).join('\n')) ] }; }));
+      blocks.push(P([R('جدولة مقابلات الترسيم',{b:true})], {size:14, before:8, after:4}));
+      blocks.push({ t:'table', border:true, cols:[6,18,17,11,17,10,21], rows: tr });
     }
     blocks = blocks.concat([
       P([R('والسلام',{b:true})], {size:17, align:'center', before:10, after:8, title:true}),
