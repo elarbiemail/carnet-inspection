@@ -278,6 +278,22 @@ fun TaskDetailScreen(id: String) {
             }
             if (Ref.type(t) in Ref.TEAMS) TeamsSummary(t)
             if (Ref.type(t) == "validation_ts") TsSection(t)
+            if (Ref.type(t) == "titularisation") {
+                SectionTitle("Jury et résultat")
+                CardBox {
+                    val jury = t.arr("jury").filter { it.s("nom").isNotBlank() }
+                    if (jury.isEmpty()) Text("Membres du jury non renseignés (Modifier ▸ Membre 1 / 2 du jury).", color = InkFaint, fontSize = 13.sp)
+                    jury.forEach { m ->
+                        Column(Modifier.fillMaxWidth().clickable(enabled = m.s("enseignantId").isNotEmpty()) { Nav.push(Scr.EnsDetail(m.s("enseignantId"))) }.padding(vertical = 3.dp)) {
+                            Text("• " + m.s("nom"), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                            if (m.s("qualite").isNotEmpty()) Text(m.s("qualite"), color = InkFaint, fontSize = 12.sp)
+                        }
+                    }
+                    InfoRow("Note", t.s("noteTitularisation").let { if (it.isEmpty()) "" else "$it / 20" })
+                    InfoRow("Décision", Ref.TITU_DECISIONS[t.s("decision")] ?: "")
+                    InfoRow("Classe observée", t.s("classe"))
+                }
+            }
             TaskDocsSection(t)
             AttachmentsSection("tasks", id)
             HistorySection(id)
@@ -295,12 +311,12 @@ fun Modifier.horizontalScrollRow(): Modifier = this.then(Modifier.horizontalScro
 
 // ---------------- Formulaire de tâche ----------------
 @Composable
-fun TaskEditScreen(id: String?, etabId: String?, ensId: String?) {
+fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? = null) {
     val ctx = LocalContext.current
     val orig = remember(id) { id?.let { Store.byId("tasks", it) } }
     val t = remember(id) {
         val o = if (orig != null) JSONObject(orig.toString()) else JSONObject().apply {
-            put("statut", "a_planifier"); put("priorite", "moyenne"); put("taskType", "inspection")
+            put("statut", "a_planifier"); put("priorite", "moyenne"); put("taskType", type?.takeIf { it in Ref.TASK_TYPES } ?: "inspection")
             put("echeance", LocalDate.now().toString()); put("invites", JSONArray()); put("attachments", JSONArray())
             if (!etabId.isNullOrEmpty()) { put("etablissementId", etabId); put("etablissementNom", etabName(etabId)) }
             if (!ensId.isNullOrEmpty()) {
@@ -316,6 +332,7 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?) {
     var pickEtab by remember { mutableStateOf(false) }
     var pickEns by remember { mutableStateOf(false) }
     var pickInv by remember { mutableStateOf(false) }
+    var pickJury by remember { mutableStateOf(-1) }
     DraftGuard("task:" + (id ?: "new"), t, tick, { tick++ }) { Nav.stack.any { it is Scr.TaskEdit && it.id == id } }
 
     ScreenScaffold(if (orig == null) "Nouvelle tâche" else "Modifier la tâche", { Nav.pop() }, actions = {
@@ -323,7 +340,13 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?) {
             val o = t.value
             if (o.s("titre").isBlank()) o.put("titre", autoTaskTitle(o))
             Store.upsert("tasks", o)
-            toast(ctx, "Tâche enregistrée.")
+            // titularisation prononcée : l'enseignant(e) stagiaire devient titulaire
+            val ensT = if (Ref.type(o) == "titularisation" && o.s("decision") == "admis") Store.byId("enseignants", o.s("enseignantId"))?.takeIf { it.s("statut") == "stagiaire" } else null
+            if (ensT != null) {
+                val n = JSONObject(ensT.toString()); n.put("statut", "titulaire"); n.put("dateTitularisation", o.s("echeance"))
+                Store.upsert("enseignants", n)
+                toast(ctx, "Tâche enregistrée — ${ensT.s("nom")} est désormais titulaire.")
+            } else toast(ctx, "Tâche enregistrée.")
             Nav.replace(Scr.TaskDetail(o.s("id")))
         }) { BtnText("Enregistrer", color = OnBrand, fontWeight = FontWeight.Bold) }
     }) { pad ->
@@ -344,6 +367,18 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?) {
             SelectField("Statut", Ref.WORKFLOW, Ref.statut(t.value).also { tick }, { set("statut", it) })
             SelectField("Priorité", Ref.PRIORITES, g("priorite").ifEmpty { "moyenne" }, { set("priorite", it) })
             if (g("taskType") == "inspection") SelectField("Appréciation globale", Ref.NOTE_SCALE.associateWith { it }, g("noteGlobale"), { set("noteGlobale", it) }, allowEmpty = true)
+            if (g("taskType") == "titularisation") {
+                SectionTitle("Jury et résultat")
+                for (i in 0..1) {
+                    val m = t.value.arr("jury").getOrNull(i).also { tick }
+                    PickField("Membre ${i + 1} du jury", m?.s("nom") ?: "") { pickJury = i }
+                    if (!m?.s("qualite").isNullOrEmpty()) Text(m!!.s("qualite"), color = InkFaint, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+                }
+                TextFieldRow("Note /20", g("noteTitularisation"), { set("noteTitularisation", it) })
+                SelectField("Décision du jury", Ref.TITU_DECISIONS, g("decision"), { set("decision", it) }, allowEmpty = true)
+                TextFieldRow("Classe observée", g("classe"), { set("classe", it) })
+                if (g("decision") == "admis") Text("À l'enregistrement, la fiche de l'enseignant(e) passera au statut « Titulaire ».", color = InkFaint, fontSize = 12.sp)
+            }
             if (g("taskType") == "reunion_distance") TextFieldRow("Lien de connexion", g("lienConnexion"), { set("lienConnexion", it) })
             TextFieldRow("Notes", g("description"), { set("description", it) }, multiline = true)
             if (g("taskType") == "formation") {
@@ -380,6 +415,23 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?) {
         val ens = Store.byId("enseignants", g("enseignantId"))
         if (e != null && ens != null && ens.s("etablissementId") != e.s("id")) { set("enseignantId", null); set("enseignantNom", "") }
         pickEtab = false
+    }
+    if (pickJury >= 0) {
+        val i = pickJury
+        val jury = t.value.arr("jury")
+        // exclus : l'enseignant(e) concerné(e) et l'autre membre du jury
+        val exclus = (listOf(g("enseignantId")) + jury.filterIndexed { k, _ -> k != i }.map { it.s("enseignantId") }).filter { it.isNotEmpty() }.toSet()
+        PickerDialog("Membre ${i + 1} du jury", Store.enseignants().filter { it.s("id") !in exclus }, { it.s("nom") },
+            { listOf(it.s("matiere"), etabName(it.s("etablissementId"))).filter { s -> s.isNotEmpty() }.joinToString(" · ") }, { pickJury = -1 }) { e ->
+            val a = t.value.optJSONArray("jury") ?: JSONArray()
+            val n = JSONArray(); for (k in 0 until maxOf(a.length(), i + 1)) n.put(a.optJSONObject(k) ?: JSONObject().put("nom", "").put("qualite", "").put("enseignantId", ""))
+            n.put(i, if (e == null) JSONObject().put("nom", "").put("qualite", "").put("enseignantId", "") else {
+                val et = etabName(e.s("etablissementId"))
+                JSONObject().put("enseignantId", e.s("id")).put("nom", e.s("nom")).put("etablissementId", e.s("etablissementId")).put("etablissementNom", et)
+                    .put("qualite", listOf("Professeur(e)" + (if (e.s("matiere").isEmpty()) "" else " de " + e.s("matiere")), et).filter { it.isNotEmpty() }.joinToString(" — "))
+            })
+            t.value.put("jury", n); tick++; pickJury = -1
+        }
     }
     if (pickInv) {
         val cur = t.value.arr("invites").map { it.s("enseignantId") }.filter { it.isNotEmpty() }.toSet()

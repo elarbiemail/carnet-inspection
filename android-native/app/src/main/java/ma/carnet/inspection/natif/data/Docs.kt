@@ -34,6 +34,7 @@ object Docs {
         "observation_examen" to listOf("observation", "rapport", "bordereau"),
         "conception_examen" to listOf("rapport", "bordereau"),
         "validation_ts" to listOf("bordereau"),
+        "titularisation" to listOf("demande_voiture", "observation", "rapport_inspection", "bordereau"),
         "autre" to listOf("rapport", "bordereau")
     )
     val RTL = setOf("presence", "compte_rendu", "attestation", "lettre_information", "bordereau", "plan_action", "demande_voiture", "rapport_formation")
@@ -42,7 +43,7 @@ object Docs {
     val TT_AR = mapOf("inspection" to "زيارة تفتيشية", "visite_conseil" to "زيارة تأطيرية", "reunion_pedagogique" to "لقاء تربوي",
         "cours_experimental" to "درس تجريبي", "formation" to "دورة تكوينية", "reunion_distance" to "اجتماع عن بعد",
         "reunion_administrative" to "اجتماع إداري", "recherche_action" to "بحث تدخلي", "observation_examen" to "تتبع امتحان",
-        "conception_examen" to "إعداد امتحان", "validation_ts" to "المصادقة على جداول الحصص", "autre" to "نشاط تربوي")
+        "conception_examen" to "إعداد امتحان", "validation_ts" to "المصادقة على جداول الحصص", "titularisation" to "الترسيم", "autre" to "نشاط تربوي")
 
     fun label(d: JSONObject): String = if (d.s("type") == "custom") d.s("titre").ifEmpty { "Document personnalisé" } else LABELS[d.s("type")] ?: d.s("titre").ifEmpty { d.s("type") }
     fun isRtl(d: JSONObject): Boolean = if (d.s("type") == "custom") d.optBoolean("rtl") else d.s("type") in RTL
@@ -170,6 +171,7 @@ object Docs {
                 if (ens != null) d.put("enseignantId", ens.s("id"))
                 val prev = ens?.let { ensInspections(it).firstOrNull() }
                 if (prev != null) { d.put("precInspection", prev.date.take(4)); d.put("precNote", prev.note) }
+                if (Ref.type(task) == "titularisation") { d.put("classe", task.s("classe")); d.put("note", task.s("noteTitularisation")) }
             }
             "bordereau" -> d.put("destinataire", "المدير الإقليمي").put("reference", "").put("objet", task.s("titre"))
                 .put("pieces", JSONArray().put(JSONObject().put("designation", task.s("titre")).put("nombre", "1").put("observation", ""))).put("observations", "")
