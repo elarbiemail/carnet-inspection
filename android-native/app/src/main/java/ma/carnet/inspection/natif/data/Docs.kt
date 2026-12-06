@@ -233,6 +233,20 @@ object Docs {
         return "<div class=\"sig\" style=\"text-align:${if (rtl) "left" else "right"}\"><div class=\"b\">${h(label)}</div>$imgs</div>"
     }
 
+    /** « حرر ب… في … » / « Fait à …, le … » (lieu = direction provinciale du profil) — comme le carnet Mac. */
+    fun faitText(rtl: Boolean, iso: String): String {
+        val p = Store.profil()
+        return if (rtl) "حرر ب" + p.s("provinceAr").ifEmpty { "صفرو" } + " في : " + dateAr(iso)
+               else "Fait à " + p.s("province").ifEmpty { "Sefrou" } + ", le " + fmtDate(iso)
+    }
+    fun faitA(rtl: Boolean, iso: String): String = "<p class=\"fait\" style=\"text-align:${if (rtl) "left" else "right"}\">${h(faitText(rtl, iso))}</p>"
+    /** Bloc d'expéditeur des correspondances arabes : expéditeur à droite, lieu et date à gauche. */
+    fun senderBlock(lines: List<String>, iso: String): String =
+        "<table class=\"exp\"><tr><td>" + lines.joinToString("") { "<p class=\"b\">${h(it)}</p>" } +
+            "</td><td style=\"text-align:left\"><p>${h(faitText(true, iso))}</p></td></tr></table>"
+    /** Nom arabe d'un(e) enseignant(e) dans les documents arabes (repli sur le nom saisi). */
+    fun ensNomAr(id: String?, fallback: String): String = Store.byId("enseignants", id ?: "")?.s("nomAr")?.ifBlank { null } ?: fallback
+
     fun table(headers: List<String>, rows: List<List<String>>, widths: List<Int>? = null): String {
         val sb = StringBuilder("<table class=\"t\"><thead><tr>")
         headers.forEachIndexed { i, x -> sb.append("<th").append(widths?.getOrNull(i)?.let { " style=\"width:$it%\"" } ?: "").append(">").append(h(x)).append("</th>") }
@@ -258,6 +272,17 @@ object Docs {
         table.t th { background: #eee; }
         .sig { margin-top: 12mm; } .box { border: 1.5px solid #000; padding: 3mm; text-align: center; font-size: 15pt; font-weight: bold; margin: 3mm 0; }
         .lbl { background: #f2f2f2; font-weight: bold; width: 20%; }
+        thead { display: table-header-group; }
+        tr, .sig, .box, .fait { page-break-inside: avoid; }
+        h1, h2 { page-break-after: avoid; }
+        h1 { letter-spacing: 0.3pt; }
+        h2 { border-bottom: 0.6pt solid #000; padding-bottom: 1mm; }
+        .fait { margin-top: 7mm; }
+        .small { font-size: 9.5pt; color: #222; }
+        .num { text-align: center; }
+        table.exp { width: 100%; border: none; margin-bottom: 4mm; } table.exp td { border: none; vertical-align: top; width: 50%; padding: 0; }
+        .att { font-size: 14pt; line-height: 2; margin-top: 8mm; } .att p { line-height: 2; }
+        .tsum { margin: 1mm 0 3mm; font-size: 11pt; }
     """.trimIndent()
 
     /** Enveloppe une page HTML A4 (utilisé aussi par les listes et le programme annuel). */
@@ -314,7 +339,7 @@ object Docs {
         val body = header(ctx, false) + "<h1>Récapitulatif de la session de titularisation — ${h(tituSessionLabel(list))}</h1>" +
             table(listOf("N°", "Enseignant(e)", "PPR", "Matière", "Établissement", "Date", "Membres du jury", "Note", "Décision"), rows, listOf(4, 16, 8, 9, 15, 10, 22, 6, 10)) +
             "<p class=\"b\">Total : ${list.size} — Admis(e)s : ${n("admis")} — Ajourné(e)s : ${n("ajourne")} — Reportées : ${n("reporte")} — Sans décision : ${list.count { it.s("decision").isEmpty() }}</p>" +
-            "<p style=\"text-align:right\">Fait à ${h(p.s("province").ifEmpty { "Sefrou" })}, le ${h(fmtDate(LocalDate.now().toString()))}</p>" +
+            faitA(false, LocalDate.now().toString()) +
             signature(ctx, false, p.s("nomSignature").ifEmpty { "L'inspecteur(trice) pédagogique" })
         return page(body, false, landscape = true)
     }
@@ -346,7 +371,7 @@ object Docs {
             table(listOf("الرقم الترتيبي", "الاسم والنسب", "رقم التأجير", "المؤسسة", "التاريخ", "التوقيت", "أعضاء اللجنة"), rows, listOf(8, 17, 10, 19, 17, 10, 19)) +
             "<h2 style=\"margin-top:6mm\">أعضاء اللجن</h2>" +
             table(listOf("الأستاذ(ة)", "رقم التأجير", "المؤسسة") + (1..ncom).map { "لجنة $it" }, mRows) +
-            "<p style=\"text-align:left\">حرر ب${h(p.s("provinceAr").ifEmpty { "صفرو" })} في : ${h(dateAr(java.time.LocalDate.now().toString()))}</p>" +
+            faitA(true, LocalDate.now().toString()) +
             signature(ctx, true, "المفتش(ة) التربوي(ة) : " + p.s("nomAr").ifEmpty { p.s("nomSignature") })
         return page(body, true)
     }
@@ -427,9 +452,13 @@ object Docs {
         sb.append(header(ctx, rtl))
         when (type) {
             "presence" -> {
-                sb.append("<h1>لائحة الحضور</h1><div class=\"meta\"><div><b>الموضوع :</b> ${h(d.s("objet"))}</div><div><b>المؤسسة :</b> ${h(d.s("lieu"))}</div><div><b>التاريخ :</b> ${h(dateAr(d.s("date")))}</div></div>")
+                val hm = task.s("heureDebut").ifEmpty { task.s("heure") }; val heure = if (hm.isEmpty()) "" else heureAr(hm)
+                sb.append("<h1>لائحة الحضور</h1><div class=\"meta\"><div><b>الموضوع :</b> ${h(d.s("objet"))}</div><div><b>المكان :</b> ${h(d.s("lieu"))}</div><div><b>التاريخ :</b> ${h(dateAr(d.s("date")))}" +
+                    (if (heure.isEmpty()) "" else " — <b>الساعة :</b> ${h(heure)}") + "</div></div>")
                 val rows = d.arr("participants").mapIndexed { i, r -> listOf((i + 1).toString(), r.s("nom"), r.s("ppr"), r.s("etablissement"), "") }
                 sb.append(table(listOf("ر.ت", "الاسم الكامل", "رقم التأجير", "المؤسسة", "التوقيع"), rows, listOf(6, 30, 14, 30, 20)))
+                sb.append("<p class=\"small\">عدد المدعوين : ${rows.size} — عدد الحاضرين : ........</p>")
+                sb.append(signature(ctx, true, "مفتش(ة) المادة"))
             }
             "compte_rendu" -> {
                 sb.append("<h1>محضر اجتماع</h1><div class=\"meta\"><div><b>المكان :</b> ${h(d.s("lieu"))}</div><div><b>التاريخ :</b> ${h(dateAr(d.s("date")))}</div><div><b>الحاضرون :</b> ${h(d.s("presents"))}</div>" +
@@ -437,18 +466,21 @@ object Docs {
                 sb.append("<h2>جدول الأعمال</h2>").append(para(d.s("ordreJour"))).append("<h2>النقط التي تمت مناقشتها</h2>").append(para(d.s("pointsDiscutes")))
                     .append("<h2>القرارات المتخذة</h2>").append(para(d.s("decisions")))
                 val a = d.arr("actions"); if (a.isNotEmpty()) sb.append("<h2>خطة العمل</h2>").append(table(listOf("الإجراء", "المسؤول", "الأجل"), a.map { listOf(it.s("action"), it.s("responsable"), fmtDate(it.s("echeance"))) }))
-                sb.append("<table style=\"width:100%;margin-top:12mm\"><tr><td style=\"text-align:center\"><b>رئيس(ة) الجلسة</b></td><td style=\"text-align:center\"><b>كاتب(ة) الجلسة</b></td></tr></table>")
+                sb.append(faitA(true, d.s("date")))
+                sb.append("<table style=\"width:100%;margin-top:8mm\"><tr><td style=\"text-align:center\"><b>رئيس(ة) الجلسة</b></td><td style=\"text-align:center\"><b>كاتب(ة) الجلسة</b></td></tr></table>")
             }
             "observation" -> {
                 sb.append("<h1>Grille d'observation de séance</h1><div class=\"meta\"><div><b>Enseignant(e) :</b> ${h(d.s("enseignantNom"))}</div><div><b>Établissement :</b> ${h(taskEtabName(task))}</div>" +
                     "<div><b>Classe :</b> ${h(d.s("classe"))} &nbsp; <b>Matière :</b> ${h(d.s("matiere"))} &nbsp; <b>Durée :</b> ${h(d.s("duree"))}</div><div><b>Date :</b> ${h(fmtDate(d.s("date")))}</div></div>")
                 sb.append(table(listOf("Critère", "Appréciation", "Commentaire"), d.arr("criteres").map { listOf(it.s("nom"), it.s("note"), it.s("commentaire")) }, listOf(35, 20, 45)))
+                sb.append("<p class=\"small\">Échelle d'appréciation : ${h(Ref.NOTE_SCALE.joinToString(" – "))}</p>")
                 sb.append("<h2>Points forts</h2>").append(para(d.s("pointsForts"))).append("<h2>Axes d'amélioration</h2>").append(para(d.s("axesAmelioration"))).append("<h2>Synthèse</h2>").append(para(d.s("synthese")))
-                sb.append("<table style=\"width:100%;margin-top:12mm\"><tr><td><b>Signature de l'inspecteur(trice)</b></td><td style=\"text-align:right\"><b>Signature de l'enseignant(e)</b></td></tr></table>")
+                sb.append(faitA(false, d.s("date")))
+                sb.append("<table style=\"width:100%;margin-top:8mm\"><tr><td><b>Signature de l'inspecteur(trice)</b></td><td style=\"text-align:right\"><b>Signature de l'enseignant(e)</b></td></tr></table>")
             }
             "rapport" -> {
                 sb.append("<h1>Rapport de synthèse</h1><div class=\"meta\"><div><b>Objet :</b> ${h(task.s("titre"))}</div><div><b>Établissement :</b> ${h(taskEtabName(task))}</div><div><b>Date :</b> ${h(fmtDate(d.s("date")))}</div></div>")
-                sb.append(para(d.s("texte"))).append(signature(ctx, false, nomInsp.ifEmpty { "L'inspecteur(trice)" }))
+                sb.append(para(d.s("texte"))).append(faitA(false, d.s("date"))).append(signature(ctx, false, nomInsp.ifEmpty { "L'inspecteur(trice)" }))
             }
             "rapport_inspection" -> {
                 sb.append("<h1>RAPPORT D'INSPECTION</h1>")
@@ -466,12 +498,12 @@ object Docs {
                 sb.append("<p style=\"margin-top:8mm;font-size:10pt\">Copies : M. le directeur provincial — M. le chef d'établissement — L'intéressé(e)</p>")
             }
             "attestation" -> {
-                sb.append("<h1>شهادة حضور</h1>")
+                sb.append("<div class=\"box\" style=\"margin:8mm 30mm\">شهادة حضور</div>")
                 val txt = d.s("texteLibre").ifBlank {
                     "يشهد مفتش مادة " + p.s("matiereAr").ifEmpty { "اللغة الفرنسية" } + " " + nomInsp + " أن السيد(ة) " + d.s("beneficiaireNom") + "، " + d.s("fonction") +
                         "، قد حضر(ت) " + d.s("objet") + (if (d.s("lieu").isNotEmpty()) " ب" + d.s("lieu") else "") + " يوم " + dateAr(d.s("date")) + ".\nسلمت هذه الشهادة للمعني(ة) بالأمر بطلب منه(ا) للإدلاء بها عند الحاجة."
                 }
-                sb.append(para(txt)).append(signature(ctx, true, "مفتش(ة) المادة"))
+                sb.append("<div class=\"att\">").append(para(txt)).append("</div>").append(faitA(true, d.s("date"))).append(signature(ctx, true, "مفتش(ة) المادة"))
             }
             "lettre_information", "demande_voiture" -> {
                 val corps = if (type == "demande_voiture") d.s("corpsLibre").ifBlank {
@@ -479,7 +511,7 @@ object Docs {
                         (if (d.s("heureRetour").isNotEmpty()) " إلى غاية الساعة " + d.s("heureRetour") else "") + "، وذلك قصد القيام بمهمة تربوية" + (if (d.s("destination").isNotBlank()) " ب" + d.s("destination") else "") + "."
                 } else d.s("corps")
                 val mat = p.s("matiereAr").ifEmpty { "اللغة الفرنسية" }
-                sb.append("<p class=\"b\">من السيد : ${h(p.s("nomAr").ifEmpty { nomInsp })}</p><p class=\"b\">مفتش تربوي لمادة ${h(mat)}</p>")
+                sb.append(senderBlock(listOf("من السيد : " + p.s("nomAr").ifEmpty { nomInsp }, "مفتش تربوي لمادة $mat"), d.s("date")))
                 sb.append("<p class=\"b\" style=\"text-align:center;font-size:15pt;margin-top:5mm\">إلى السيد ${h(d.s("destinataire"))}</p>")
                 sb.append("<p class=\"b\" style=\"text-align:center;font-size:14pt;margin:5mm 0\">الموضوع : ${h(d.s("objet"))}</p>")
                 sb.append("<p class=\"b\">سلام تام بوجود مولانا الإمام،</p>").append(para(if (corps.trim().startsWith("وبعد")) corps else "وبعد، $corps"))
@@ -495,22 +527,25 @@ object Docs {
                     sb.append("<h2>جدولة مقابلات الترسيم</h2>").append(table(listOf("ر.ت", "المؤسسة", "الأستاذ(ة) المقترح(ة) للترسيم", "رقم التأجير", "التاريخ", "التوقيت", "أعضاء اللجنة"), rows, listOf(6, 18, 17, 11, 17, 10, 21)))
                 }
                 sb.append("<p class=\"b\" style=\"text-align:center;margin-top:5mm\">والسلام</p>")
-                sb.append(signature(ctx, true, "مفتش مادة $mat")).append("<p style=\"text-align:left\">${h(fmtDate(d.s("date")))}</p>")
+                sb.append(signature(ctx, true, "مفتش مادة $mat"))
             }
             "bordereau" -> {
-                sb.append("<p>من السيد : ${h(p.s("nomAr").ifEmpty { nomInsp })}</p><p>مفتش مادة : ${h(p.s("matiereAr").ifEmpty { "اللغة الفرنسية" })}</p>")
+                sb.append(senderBlock(listOf("من السيد : " + p.s("nomAr").ifEmpty { nomInsp }, "مفتش مادة : " + p.s("matiereAr").ifEmpty { "اللغة الفرنسية" }), d.s("date")))
                 sb.append("<p style=\"text-align:center\">إلى السيد : ${h(d.s("destinataire"))}</p>")
                 if (d.s("reference").isNotEmpty()) sb.append("<p style=\"text-align:center\">المرجع : ${h(d.s("reference"))}</p>")
                 sb.append("<h1>ورقة إرسال</h1>")
-                sb.append(table(listOf("الموضوع", "العدد", "ملاحظات"), d.arr("pieces").map { listOf(it.s("designation"), it.s("nombre"), it.s("observation")) }, listOf(45, 15, 40)))
+                sb.append(table(listOf("ر.ت", "بيان الوثائق", "العدد", "ملاحظات"), d.arr("pieces").mapIndexed { i, x -> listOf("${i + 1}", x.s("designation"), x.s("nombre"), x.s("observation")) }, listOf(7, 45, 12, 36)))
                 if (d.s("observations").isNotBlank()) sb.append(para(d.s("observations")))
                 val fs = task.arr("feuilles")
                 if (Ref.type(task) == "validation_ts" && fs.isNotEmpty()) {
                     val st = mapOf("validee" to "مصادق عليه", "non_validee" to "غير مصادق عليه", "en_attente" to "في الانتظار")
-                    sb.append("<h2>جدول الحصص — ${h(taskEtabName(task))}</h2>")
-                    sb.append(table(listOf("ر.ت", "الاسم الكامل", "رقم التأجير", "الحالة", "ملاحظات"), fs.sortedBy { norm(it.s("nom")) }.mapIndexed { i, f -> listOf("${i + 1}", f.s("nom"), f.s("ppr"), st[f.s("statut").ifEmpty { "en_attente" }] ?: "", f.s("observation")) }, listOf(6, 28, 14, 16, 36)))
+                    val et = Store.byId("etablissements", task.s("etablissementId"))
+                    sb.append("<h2>جداول الحصص — ${h(et?.s("nomAr")?.ifBlank { null } ?: taskEtabName(task))}</h2>")
+                    val cnt = fs.groupingBy { it.s("statut").ifEmpty { "en_attente" } }.eachCount()
+                    sb.append("<p class=\"tsum\">عدد الجداول : ${fs.size} — مصادق عليها : ${cnt["validee"] ?: 0} — غير مصادق عليها : ${cnt["non_validee"] ?: 0} — في الانتظار : ${cnt["en_attente"] ?: 0}</p>")
+                    sb.append(table(listOf("ر.ت", "الاسم الكامل", "رقم التأجير", "الحالة", "ملاحظات"), fs.sortedBy { norm(it.s("nom")) }.mapIndexed { i, f -> listOf("${i + 1}", ensNomAr(f.s("enseignantId"), f.s("nom")), f.s("ppr"), st[f.s("statut").ifEmpty { "en_attente" }] ?: "", f.s("observation")) }, listOf(6, 28, 14, 16, 36)))
                 }
-                sb.append(signature(ctx, true, "التوقيع"))
+                sb.append(faitA(true, d.s("date"))).append(signature(ctx, true, "التوقيع"))
             }
             "rapport_formation" -> {
                 sb.append("<div class=\"box\">النموذج رقم 4 : تقرير تركيبي حول دورة تكوينية</div>")
@@ -523,7 +558,7 @@ object Docs {
                     .append("<tr><td style=\"text-align:center\">${h(d.s("evalFormation"))}</td><td style=\"text-align:center\">${h(d.s("evalMethodologie"))}</td><td style=\"text-align:center\">${h(d.s("evalGenerale"))}</td></tr>")
                     .append(r("التوصيات والاقتراحات", d.s("recommandations"))).append("</table>")
                 sb.append("<p style=\"font-size:9.5pt\">(*) معدلات التقييم المستخلصة من استمارات تقييم المستفيدين.</p>")
-                sb.append(signature(ctx, true, "المفتش(ة) التربوي(ة) : " + p.s("nomAr").ifEmpty { nomInsp }))
+                sb.append(faitA(true, d.s("date"))).append(signature(ctx, true, "المفتش(ة) التربوي(ة) : " + p.s("nomAr").ifEmpty { nomInsp }))
             }
             "plan_action" -> {
                 sb.append("<h1>خطة العمل</h1><div class=\"meta\"><div><b>الموضوع :</b> ${h(d.s("objet"))}</div><div><b>المكان :</b> ${h(d.s("lieu"))}</div></div>")
