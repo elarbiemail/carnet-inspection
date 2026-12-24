@@ -59,8 +59,8 @@ private fun openApp(ctx: Context, sec: String = "", sub: String = "") =
         .setData(Uri.parse("carnetnatif://widget/$sec/$sub")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
 private fun tasksOn(d: LocalDate): List<JSONObject> = Store.tasks().filter { parseDate(it.s("echeance")) == d }.sortedBy { taskTime(it) }
-private fun taskLine(t: JSONObject): String = listOf(taskTime(t), t.s("titre").ifEmpty { Ref.TASK_TYPES[Ref.type(t)] ?: "Tâche" }).filter { it.isNotEmpty() }.joinToString(" · ")
-private fun taskSub(t: JSONObject): String = listOf(taskEnsName(t), taskEtabName(t)).filter { it.isNotEmpty() }.joinToString(" — ")
+private fun taskLine(t: JSONObject): String = listOf(taskTime(t), t.s("titre").ifEmpty { taskTypeLabel(t) }).filter { it.isNotEmpty() }.joinToString(" · ")
+private fun taskSub(t: JSONObject): String = listOf(taskEnsName(t), taskEtabShort(t)).filter { it.isNotEmpty() }.joinToString(" — ")
 private fun dayName(d: LocalDate, style: JTextStyle = JTextStyle.SHORT) = d.dayOfWeek.getDisplayName(style, Locale.FRENCH).replaceFirstChar { it.uppercase() }
 
 @Composable

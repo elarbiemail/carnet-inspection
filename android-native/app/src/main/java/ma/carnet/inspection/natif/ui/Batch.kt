@@ -156,7 +156,10 @@ fun applyBatch(coll: String, ids: Collection<String>, f: BField, vals: Map<Strin
                     .put("date", vals["date"] ?: "").put("par", vals["par"] ?: ""))
             }
             "etab" -> { if (value.isEmpty()) { r.remove("etablissementId"); r.remove("etablissementNom") } else { r.put("etablissementId", value); r.remove("etablissementNom") } }
-            else -> if (value.isEmpty()) r.remove(f.key) else r.put(f.key, value)
+            else -> {
+                if (value.isEmpty()) r.remove(f.key) else r.put(f.key, value)
+                if (coll == "tasks" && f.key == "taskType") { r.put("sousType", ""); normalizeTask(r) }
+            }
         }
     }
 }

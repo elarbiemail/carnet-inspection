@@ -45,6 +45,7 @@ fun TeamsEditor(t: JSONObject, tick: Int, changed: () -> Unit) {
                 IconButton(onClick = { t.put("equipes", eq.without(i)); changed() }) { Icon(Icons.Default.Delete, "Supprimer l'équipe", tint = Danger) }
             }
             TextFieldRow("Thème / question de recherche", team.s("theme"), { team.put("theme", it); changed() }, multiline = true)
+            TextFieldRow("Sous-axe (facultatif)", team.s("sousAxe"), { team.put("sousAxe", it); changed() })
             val mem = team.list("membres")
             SelectField("Coordinateur(trice)", linkedMapOf("" to "—") + mem.objs().associate { (it.s("enseignantId").ifEmpty { it.s("nom") }) to it.s("nom") }, team.s("coordinateur"), { team.put("coordinateur", it); changed() })
             Text("Membres (${mem.length()})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
@@ -71,7 +72,7 @@ fun TeamsEditor(t: JSONObject, tick: Int, changed: () -> Unit) {
     }
     if (pickFor >= 0) {
         val team = eq.optJSONObject(pickFor)
-        if (team == null) pickFor = -1 else MultiTeacherPicker(team.list("membres").objs().map { it.s("enseignantId") }.filter { it.isNotEmpty() }.toSet(), t.s("etablissementId"), { pickFor = -1 }) { picked ->
+        if (team == null) pickFor = -1 else MultiTeacherPicker(team.list("membres").objs().map { it.s("enseignantId") }.filter { it.isNotEmpty() }.toSet(), "", { pickFor = -1 }) { picked ->
             val keep = team.list("membres").objs().filter { it.s("enseignantId").isEmpty() || picked.any { p -> p.s("id") == it.s("enseignantId") } }
             val n = JSONArray(); keep.forEach { n.put(it) }
             picked.filter { p -> keep.none { it.s("enseignantId") == p.s("id") } }.forEach { n.put(memberOf(it)) }
@@ -119,7 +120,8 @@ fun TeamsSummary(t: JSONObject) {
         eq.forEach { team ->
             CardBox {
                 MarqueeText(team.s("nom"), fontWeight = FontWeight.Bold)
-                if (team.s("theme").isNotEmpty()) Text(team.s("theme"), fontSize = 13.sp, color = InkFaint)
+                if (team.s("theme").isNotEmpty()) Text("Thème : " + team.s("theme"), fontSize = 13.sp, color = InkFaint)
+                if (team.s("sousAxe").isNotEmpty()) Text("Sous-axe : " + team.s("sousAxe"), fontSize = 13.sp, color = InkFaint)
                 team.arr("membres").forEach { m ->
                     val coord = (m.s("enseignantId").ifEmpty { m.s("nom") }) == team.s("coordinateur")
                     Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {

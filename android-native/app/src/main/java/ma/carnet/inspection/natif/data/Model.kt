@@ -1,5 +1,6 @@
 package ma.carnet.inspection.natif.data
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
 import java.time.LocalDate
@@ -10,6 +11,11 @@ import java.util.Locale
 object Ref {
     /** Un(e) seul(e) enseignant(e) concerné(e). */
     val SINGLE_ENS = setOf("inspection", "visite_conseil", "titularisation")
+    /** Un établissement concerné, sans enseignant(e). */
+    val ETAB_ONLY = setOf("audit", "validation_ts")
+    /** Plusieurs enseignant(e)s de plusieurs établissements : les établissements viennent des participant(e)s. */
+    val GROUP = setOf("formation", "reunion_pedagogique", "reunion_distance")
+    val MODALITES = linkedMapOf("presentiel" to "En présentiel", "distance" to "À distance")
     /** Décision du jury de titularisation (même schéma que le carnet web et Mac). */
     val TITU_DECISIONS = linkedMapOf("admis" to "Admis(e)", "ajourne" to "Ajourné(e)", "reporte" to "Reportée")
     /** Plusieurs invité(e)s. */
@@ -23,7 +29,8 @@ object Ref {
         "formation" to "Formation", "reunion_distance" to "Réunion à distance",
         "reunion_administrative" to "Réunion administrative", "recherche_action" to "Recherche action",
         "observation_examen" to "Observation d'examen", "conception_examen" to "Conception d'examen",
-        "validation_ts" to "Validation des tableaux de service", "titularisation" to "Titularisation", "autre" to "Autre"
+        "validation_ts" to "Validation des tableaux de service", "titularisation" to "Titularisation",
+        "audit" to "Audit d'établissement", "autre" to "Autre"
     )
     val WORKFLOW = linkedMapOf(
         "a_planifier" to "À planifier", "planifiee" to "Planifiée", "realisee" to "Réalisée",
@@ -44,7 +51,10 @@ object Ref {
 
     private val LEGACY = mapOf("a_faire" to "a_planifier", "en_cours" to "realisee", "termine" to "cloturee")
     fun statut(t: JSONObject): String { val v = t.s("statut"); return if (v in WORKFLOW) v else LEGACY[v] ?: "a_planifier" }
-    fun type(t: JSONObject): String { val v = t.s("taskType"); return if (v in TASK_TYPES) v else if (v == "visite") "inspection" else if (v == "reunion") "reunion_pedagogique" else "autre" }
+    fun type(t: JSONObject): String { val v = t.s("taskType")
+        // audit renvoyé en « autre » par une version du carnet qui ne connaît pas encore ce type
+        if (v == "autre" && t.s("sousType") == "audit") return "audit"
+        return if (v in TASK_TYPES) v else if (v == "visite") "inspection" else if (v == "reunion") "reunion_pedagogique" else "autre" }
 }
 
 fun norm(s: String): String =
@@ -67,7 +77,80 @@ fun etabName(id: String?): String = Store.byId("etablissements", id)?.s("nom") ?
 fun ensName(id: String?): String = Store.byId("enseignants", id)?.s("nom") ?: ""
 fun zoneName(id: String?): String = Store.byId("zones", id)?.s("nom") ?: ""
 
-fun taskEtabName(t: JSONObject): String = t.s("etablissementNom").ifEmpty { etabName(t.s("etablissementId")) }
+/** Établissement concerné par une tâche (id vide s'il n'existe pas dans le carnet). */
+data class TaskEtab(val id: String, val nom: String)
+
+/** Établissements d'une tâche. Formation et réunions : ceux des participant(e)s ; recherche action : ceux des membres
+ *  des équipes ; cours expérimental : l'établissement d'accueil puis ceux des enseignant(e)s qui assistent. */
+fun taskEtabList(t: JSONObject): List<TaskEtab> {
+    val ty = Ref.type(t); val out = mutableListOf<TaskEtab>()
+    fun add(id: String, nom: String) {
+        val n = etabName(id).ifEmpty { nom }.trim()
+        if (n.isEmpty() || out.any { (id.isNotEmpty() && it.id == id) || norm(it.nom) == norm(n) }) return
+        out.add(TaskEtab(id, n))
+    }
+    fun people(l: List<JSONObject>) = l.forEach { i ->
+        val nom = i.s("etablissementNom").trim()
+        val cur = Store.byId("enseignants", i.s("enseignantId"))?.s("etablissementId") ?: ""
+        // l'établissement au moment de la tâche est gardé, même si l'enseignant(e) a été muté(e) depuis
+        if (nom.isEmpty() || norm(etabName(cur)) == norm(nom)) add(cur, nom)
+        else add(Store.list("etablissements").firstOrNull { norm(it.s("nom").trim()) == norm(nom) }?.s("id") ?: "", nom)
+    }
+    if (ty in Ref.GROUP) people(t.arr("invites"))
+    else if (ty in Ref.TEAMS) people(t.arr("equipes").flatMap { it.arr("membres") })
+    else {
+        add(t.s("etablissementId"), t.s("etablissementNom"))
+        if (ty !in Ref.SINGLE_ENS && ty !in Ref.ETAB_ONLY) people(t.arr("invites"))
+    }
+    if (out.isEmpty()) add(t.s("etablissementId"), t.s("etablissementNom"))
+    return out
+}
+fun taskEtabName(t: JSONObject): String = taskEtabList(t).joinToString(", ") { it.nom }
+/** « Lycée X » ou « 5 établissements : Lycée X, Lycée Y… » (listes). */
+fun taskEtabShort(t: JSONObject): String { val l = taskEtabList(t); return if (l.size > 1) "${l.size} établissements : " + l.joinToString(", ") { it.nom } else l.firstOrNull()?.nom ?: "" }
+/** Libellé du type, avec la modalité (« Formation à distance »). */
+fun taskTypeLabel(t: JSONObject): String { val ty = Ref.type(t); return (Ref.TASK_TYPES[ty] ?: "Tâche") + if (ty == "formation" && t.s("modalite") == "distance") " à distance" else "" }
+
+fun inviteOf(e: JSONObject): JSONObject = JSONObject().put("enseignantId", e.s("id")).put("nom", e.s("nom")).put("ppr", e.s("ppr")).put("etablissementNom", etabName(e.s("etablissementId")))
+
+/** Formation et réunions : l'enseignant(e) déjà choisi(e) devient un(e) participant(e). */
+fun moveTeacherToInvites(t: JSONObject) {
+    val id = t.s("enseignantId")
+    if (Ref.type(t) !in Ref.GROUP || id.isEmpty()) return
+    val e = Store.byId("enseignants", id) ?: return
+    if (t.arr("invites").none { it.s("enseignantId") == id }) t.put("invites", JSONArray(t.arr("invites") + inviteOf(e)))
+    t.put("enseignantId", JSONObject.NULL); t.put("enseignantNom", "")
+}
+
+/** Met en cohérence les personnes et les établissements selon le type, avant enregistrement (mêmes règles que le carnet Mac). */
+fun normalizeTask(t: JSONObject) {
+    val ty = Ref.type(t)
+    if (ty == "audit") { t.put("taskType", "audit"); t.put("sousType", "audit") }
+    else if (t.s("sousType").isNotEmpty()) t.put("sousType", "")
+    if (ty in Ref.ETAB_ONLY && (t.s("enseignantId") + t.s("enseignantNom")).isNotEmpty()) { t.put("enseignantId", JSONObject.NULL); t.put("enseignantNom", "") }
+    moveTeacherToInvites(t)
+    if (ty == "cours_experimental" && t.s("enseignantId").isNotEmpty()) {
+        val inv = t.arr("invites"); val l = inv.filter { it.s("enseignantId") != t.s("enseignantId") }
+        if (l.size != inv.size) t.put("invites", JSONArray(l))
+    }
+    val people = if (ty in Ref.GROUP) t.arr("invites") else if (ty in Ref.TEAMS) t.arr("equipes").flatMap { it.arr("membres") } else emptyList()
+    if (people.isEmpty()) return
+    val l = taskEtabList(t); val host = etabName(t.s("etablissementId"))
+    if (t.s("lieu").isBlank() && host.isNotEmpty() && l.none { it.id == t.s("etablissementId") }) t.put("lieu", host)
+    t.put("etablissementId", if (l.size == 1 && l[0].id.isNotEmpty()) l[0].id else JSONObject.NULL)
+    t.put("etablissementNom", l.joinToString(", ") { it.nom })
+}
+
+/** Un titre composé automatiquement suit les changements de la tâche ; un titre saisi à la main est gardé. */
+fun refreshAutoTitle(t: JSONObject, old: JSONObject?) {
+    val cur = t.s("titre").trim()
+    if (cur.isEmpty()) { t.put("titre", autoTaskTitle(t)); return }
+    if (old == null || cur != old.s("titre").trim()) return
+    // ancien titre automatique : type – enseignant(e), ou un seul établissement, ou lieu
+    val who = old.s("enseignantNom").ifEmpty { old.s("etablissementNom") }.ifEmpty { old.s("lieu") }
+    val legacy = listOf(Ref.TASK_TYPES[Ref.type(old)] ?: "Tâche", who).filter { it.isNotEmpty() }.joinToString(" – ")
+    if (cur == legacy || cur == autoTaskTitle(old)) t.put("titre", autoTaskTitle(t))
+}
 fun taskEnsName(t: JSONObject): String = t.s("enseignantNom").ifEmpty { ensName(t.s("enseignantId")) }
 fun taskTime(t: JSONObject): String = t.s("heureDebut").ifEmpty { t.s("heure") }
 
@@ -104,9 +187,11 @@ fun inspDateTxt(d: String): String = if (Regex("^\\d{4}$").matches(d)) d else fm
 
 /** Titre automatique d'une tâche, comme dans le carnet web. */
 fun autoTaskTitle(t: JSONObject): String {
-    val parts = mutableListOf(Ref.TASK_TYPES[Ref.type(t)] ?: "Tâche")
-    val who = taskEnsName(t); val wh = taskEtabName(t).ifEmpty { t.s("lieu") }
-    if (who.isNotEmpty()) parts.add(who) else if (wh.isNotEmpty()) parts.add(wh)
+    val ty = Ref.type(t); val parts = mutableListOf(taskTypeLabel(t)); val l = taskEtabList(t)
+    val sujet = if (ty == "formation") t.optJSONObject("formation")?.s("sujet")?.trim() ?: "" else ""
+    val who = if (ty in Ref.GROUP) "" else taskEnsName(t)
+    val wh = (if (l.size > 1) "${l.size} établissements" else l.firstOrNull()?.nom ?: "").ifEmpty { t.s("lieu") }
+    if (who.isNotEmpty()) parts.add(who) else if (sujet.isNotEmpty()) parts.add(sujet) else if (wh.isNotEmpty()) parts.add(wh)
     return parts.joinToString(" – ")
 }
 

@@ -62,7 +62,7 @@ object Reminders {
             val start = LocalDateTime.of(d, tm)
             val at = start.minusMinutes(lead)
             if (at.isAfter(now)) out.add(Alarm("t_" + t.s("id"), at, "Bientôt : " + t.s("titre").ifEmpty { autoTaskTitle(t) },
-                listOf(fmtDate(d.toString()) + " à " + tm.toString(), t.s("lieu").ifEmpty { taskEtabName(t) }).filter { it.isNotBlank() }.joinToString(" · ")))
+                listOf(fmtDate(d.toString()) + " à " + tm.toString(), t.s("lieu").ifEmpty { taskEtabShort(t) }).filter { it.isNotBlank() }.joinToString(" · ")))
             vacanceFor(t.s("echeance"))?.let { v ->
                 val c = LocalDateTime.of(LocalDate.now(), LocalTime.of(9, 0)).let { if (it.isBefore(now)) now.plusMinutes(1) else it }
                 if (d.isAfter(LocalDate.now())) out.add(Alarm("c_" + t.s("id"), c, "Conflit avec les vacances", (t.s("titre").ifEmpty { "Cette tâche" }) + " est prévue le " + fmtDate(d.toString()) + ", pendant " + v.s("nom").ifEmpty { "une période de vacances" } + "."))

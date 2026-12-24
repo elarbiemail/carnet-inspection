@@ -377,15 +377,15 @@ fun DocsAllScreen() {
 // ---------------- Sélection multiple d'enseignant(e)s ----------------
 /** Choix de plusieurs enseignant(e)s (invités d'une réunion, d'une leçon…), filtrables par zone, établissement, cycle, genre. */
 @Composable
-fun MultiTeacherPicker(initial: Set<String>, etabId: String, onDismiss: () -> Unit, onDone: (List<JSONObject>) -> Unit) {
+fun MultiTeacherPicker(initial: Set<String>, etabId: String, onDismiss: () -> Unit, exclude: Set<String> = emptySet(), onDone: (List<JSONObject>) -> Unit) {
     var q by remember { mutableStateOf("") }
     var etab by remember { mutableStateOf(etabId) }
     var zone by remember { mutableStateOf("") }
     var cyc by remember { mutableStateOf("") }
     var gen by remember { mutableStateOf("") }
     var onlySel by remember { mutableStateOf(false) }
-    val sel = remember { mutableStateListOf<String>().apply { addAll(initial) } }
-    val all = remember { Store.enseignants() }
+    val sel = remember { mutableStateListOf<String>().apply { addAll(initial - exclude) } }
+    val all = remember { Store.enseignants().filter { it.s("id") !in exclude } }
     val zones = remember { Store.list("zones").sortedBy { norm(it.s("nom")) } }
     val etabs = remember { Store.etabs().sortedBy { norm(it.s("nom")) } }
     val etabZone = remember { etabs.associate { it.s("id") to it.s("zoneId") } }
@@ -395,8 +395,12 @@ fun MultiTeacherPicker(initial: Set<String>, etabId: String, onDismiss: () -> Un
             Column(Modifier.padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Fermer") }
-                    Text("Choisir des enseignant(e)s (${sel.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onDone(all.filter { it.s("id") in sel }) }) { BtnText("Valider", maxLines = 1, softWrap = false) }
+                    val nEt = Store.list("enseignants").filter { it.s("id") in sel }.map { it.s("etablissementId") }.filter { it.isNotEmpty() }.toSet().size
+                    Column(Modifier.weight(1f)) {
+                        Text("Choisir des enseignant(e)s (${sel.size})", style = MaterialTheme.typography.titleMedium)
+                        if (nEt > 0) Text("$nEt établissement(s)", color = InkFaint, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = { onDone(Store.list("enseignants").filter { it.s("id") in sel }) }) { BtnText("Valider", maxLines = 1, softWrap = false) }
                 }
                 SearchField(q, { q = it }, "Rechercher…")
                 if (zones.isNotEmpty()) SelectField("Zone", zones.associate { it.s("id") to it.s("nom") }, zone, { zone = it; if (etab.isNotEmpty() && zone.isNotEmpty() && etabZone[etab] != zone) etab = "" }, allowEmpty = true)

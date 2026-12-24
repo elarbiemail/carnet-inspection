@@ -195,15 +195,16 @@ object Ai {
     fun taskContext(t: JSONObject): String {
         val et = Store.byId("etablissements", t.s("etablissementId"))
         return listOf(
-            if (t.s("titre").isNotEmpty()) "Tâche : ${t.s("titre")} (${Ref.TASK_TYPES[Ref.type(t)] ?: ""})" else "",
+            if (t.s("titre").isNotEmpty()) "Tâche : ${t.s("titre")} (${taskTypeLabel(t)})" else "",
             if (t.s("echeance").isNotEmpty()) "Date : ${fmtDate(t.s("echeance"))}" + (if (taskTime(t).isNotEmpty()) " à ${taskTime(t)}" else "") else "",
             (t.s("lieu").ifEmpty { taskEtabName(t) }).let { if (it.isNotEmpty()) "Lieu / établissement : $it" else "" },
+            taskEtabList(t).let { l -> if (l.size > 1) "Établissements concernés (${l.size}) : " + l.joinToString(", ") { it.nom } else "" },
             et?.s("directeur")?.let { if (it.isNotEmpty()) "Directeur(trice) : $it" else "" } ?: "",
             taskEnsName(t).let { if (it.isNotEmpty()) "Enseignant(e) : $it" else "" },
-            t.arr("invites").let { if (it.isNotEmpty()) "Invité(e)s (${it.size}) : " + it.joinToString(", ") { i -> i.s("nom") } else "" },
+            t.arr("invites").let { if (it.isNotEmpty()) "Participant(e)s (${it.size}) : " + it.joinToString(", ") { i -> i.s("nom") } else "" },
             t.optJSONObject("formation")?.s("sujet")?.let { if (it.isNotEmpty()) "Thème de la formation : $it" else "" } ?: "",
             t.optJSONObject("formation")?.s("deroulement")?.let { if (it.isNotEmpty()) "Déroulement : $it" else "" } ?: "",
-            t.arr("equipes").let { eq -> if (eq.isEmpty()) "" else "Équipes :\n" + eq.joinToString("\n") { e -> "- " + e.s("nom") + (if (e.s("theme").isNotEmpty()) " (" + e.s("theme") + ")" else "") + " : " + e.arr("membres").joinToString(", ") { it.s("nom") } } },
+            t.arr("equipes").let { eq -> if (eq.isEmpty()) "" else "Équipes :\n" + eq.joinToString("\n") { e -> "- " + e.s("nom") + (if (e.s("theme").isNotEmpty()) " (" + e.s("theme") + (if (e.s("sousAxe").isNotEmpty()) " — " + e.s("sousAxe") else "") + ")" else "") + " : " + e.arr("membres").joinToString(", ") { it.s("nom") } } },
             t.arr("sousTaches").let { st -> if (st.isEmpty()) "" else "Sous-tâches :\n" + st.joinToString("\n") { x -> "- " + x.s("titre") + " [" + (Ref.SUB_STATUTS[x.s("statut")] ?: "À faire") + "]" + (if (x.s("echeance").isNotEmpty()) " échéance " + fmtDate(x.s("echeance")) else "") } },
             if (t.s("description").isNotEmpty()) "Notes de l'inspecteur(trice) :\n${t.s("description")}" else ""
         ).filter { it.isNotEmpty() }.joinToString("\n")

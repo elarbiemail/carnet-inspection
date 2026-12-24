@@ -163,6 +163,13 @@ fun mergeEtabs(srcId: String, dstId: String) {
     Store.upsert("etablissements", dst)
     Store.list("enseignants").filter { it.s("etablissementId") == srcId }.forEach { Store.upsert("enseignants", JSONObject(it.toString()).put("etablissementId", dstId)) }
     Store.list("tasks").filter { it.s("etablissementId") == srcId }.forEach { Store.upsert("tasks", JSONObject(it.toString()).put("etablissementId", dstId).put("etablissementNom", dst.s("nom"))) }
+    // participant(e)s et membres d'équipes notés sous l'ancien nom de l'établissement
+    val oldNom = norm(src.s("nom").trim())
+    Store.list("tasks").forEach { t0 ->
+        val t = JSONObject(t0.toString())
+        val l = (t.arr("invites") + t.arr("equipes").flatMap { it.arr("membres") }).filter { oldNom.isNotEmpty() && norm(it.s("etablissementNom").trim()) == oldNom }
+        if (l.isNotEmpty()) { l.forEach { it.put("etablissementNom", dst.s("nom")) }; normalizeTask(t); Store.upsert("tasks", t) }
+    }
     Store.delete("etablissements", srcId)
 }
 
@@ -175,7 +182,7 @@ fun SheetsCard() {
     fun csv(rows: List<List<String>>) = rows.joinToString("\n") { r -> r.joinToString(",") { "\"" + it.replace("\"", "\"\"") + "\"" } }
     val tables = linkedMapOf<String, () -> List<List<String>>>(
         "Tâches" to { listOf(listOf("Date", "Heure", "Fin", "Titre", "Type", "Statut", "Priorité", "Établissement", "Enseignant(e)", "Lieu", "Invité(e)s", "Appréciation", "Notes")) +
-            Store.list("tasks").sortedBy { it.s("echeance") }.map { t -> listOf(t.s("echeance"), taskTime(t), t.s("heureFin"), t.s("titre"), Ref.TASK_TYPES[Ref.type(t)] ?: "", Ref.WORKFLOW[Ref.statut(t)] ?: "",
+            Store.list("tasks").sortedBy { it.s("echeance") }.map { t -> listOf(t.s("echeance"), taskTime(t), t.s("heureFin"), t.s("titre"), taskTypeLabel(t), Ref.WORKFLOW[Ref.statut(t)] ?: "",
                 Ref.PRIORITES[t.s("priorite")] ?: "", taskEtabName(t), taskEnsName(t), t.s("lieu"), t.arr("invites").joinToString("; ") { it.s("nom") }, t.s("noteGlobale"), t.s("description")) } },
         "Enseignants" to { listOf(listOf("Nom", "Nom (arabe)", "PPR", "Établissement", "Zone", "Matière", "Cadre", "Genre", "Statut", "Téléphone", "Email", "Dernière note", "Date")) +
             Store.list("enseignants").sortedBy { norm(it.s("nom")) }.map { e -> val li = ensInspections(e).firstOrNull(); val et = Store.byId("etablissements", e.s("etablissementId"))

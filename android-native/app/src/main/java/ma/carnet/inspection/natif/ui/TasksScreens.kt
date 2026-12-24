@@ -48,13 +48,14 @@ fun TaskCard(t: JSONObject, sel: Sel? = null) {
             Column(Modifier.weight(1f)) {
                 MarqueeText(t.s("titre").ifEmpty { autoTaskTitle(t) }, fontWeight = FontWeight.SemiBold)
                 Row(Modifier.padding(top = 4.dp).horizontalScrollRow()) {
-                    Tag(Ref.TASK_TYPES[Ref.type(t)] ?: "", Brand)
+                    Tag(taskTypeLabel(t), Brand)
                     Tag(Ref.WORKFLOW[st] ?: "", statutColor(st))
                     if (isLate(t)) Tag("En retard", Danger)
                 }
                 val sub = listOf(
                     t.s("echeance").let { if (it.isEmpty()) "" else fmtDate(it) + taskTime(t).let { h -> if (h.isEmpty()) "" else " à $h" } },
-                    taskEnsName(t), taskEtabName(t).ifEmpty { t.s("lieu") }
+                    if (Ref.type(t) in Ref.GROUP) t.arr("invites").size.let { if (it == 0) "" else "$it participant(e)(s)" } else taskEnsName(t),
+                    taskEtabShort(t).ifEmpty { t.s("lieu") }
                 ).filter { it.isNotEmpty() }.joinToString(" · ")
                 if (sub.isNotEmpty()) MarqueeText(sub, Modifier.padding(top = 2.dp), color = InkFaint, fontSize = 12.5.sp)
             }
@@ -235,16 +236,25 @@ fun TaskDetailScreen(id: String) {
         HelpButton("tache")
     }) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(14.dp)) {
-            Row { Tag(Ref.TASK_TYPES[Ref.type(t)] ?: "", Brand); Tag(Ref.WORKFLOW[st] ?: "", statutColor(st)); if (isLate(t)) Tag("En retard", Danger) }
+            Row { Tag(taskTypeLabel(t), Brand); Tag(Ref.WORKFLOW[st] ?: "", statutColor(st)); if (isLate(t)) Tag("En retard", Danger) }
             CardBox {
                 InfoRow("Date", if (t.s("echeance").isEmpty()) "" else fmtLong(t.s("echeance")))
                 InfoRow("Horaire", listOf(taskTime(t), t.s("heureFin")).filter { it.isNotEmpty() }.joinToString(" – "))
                 InfoRow("Lieu", t.s("lieu"))
-                InfoRow("Établissement", taskEtabName(t))
-                InfoRow("Enseignant(e)", taskEnsName(t))
+                val etabsT = taskEtabList(t)
+                if (etabsT.size < 2) InfoRow(if (Ref.type(t) == "audit") "Établissement concerné" else "Établissement", etabsT.firstOrNull()?.nom ?: "")
+                InfoRow(when (Ref.type(t)) { "cours_experimental" -> "Présente la leçon"; "titularisation" -> "À titulariser"; else -> "Enseignant(e)" }, taskEnsName(t))
                 InfoRow("Priorité", Ref.PRIORITES[t.s("priorite")] ?: "")
                 if (t.s("noteGlobale").isNotEmpty()) InfoRow("Appréciation", t.s("noteGlobale"))
-                if (t.s("lienConnexion").isNotEmpty()) TextButton(onClick = { openUri(ctx, t.s("lienConnexion")) }) { BtnText("Rejoindre la réunion", maxLines = 1, softWrap = false) }
+                if (t.s("lienConnexion").isNotEmpty()) TextButton(onClick = { openUri(ctx, t.s("lienConnexion")) }) { BtnText(if (Ref.type(t) == "formation") "Rejoindre la formation" else "Rejoindre la réunion", maxLines = 1, softWrap = false) }
+            }
+            val etabsL = taskEtabList(t)
+            if (etabsL.size > 1) {
+                SectionTitle("Établissements concernés (${etabsL.size})")
+                CardBox { etabsL.forEach { x ->
+                    Text("• " + x.nom, fontSize = 13.5.sp, color = if (x.id.isEmpty()) Ink else Brand,
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = x.id.isNotEmpty()) { Nav.push(Scr.EtabDetail(x.id)) }.padding(vertical = 5.dp))
+                } }
             }
             val ens = Store.byId("enseignants", t.s("enseignantId"))
             if (ens != null) {
@@ -271,10 +281,15 @@ fun TaskDetailScreen(id: String) {
                 }
             }
             if (t.s("description").isNotEmpty()) { SectionTitle("Notes"); CardBox { Text(t.s("description"), fontSize = 14.sp) } }
-            val inv = t.arr("invites")
+            val inv = t.arr("invites").sortedWith(compareBy({ norm(it.s("etablissementNom")) }, { norm(it.s("nom")) }))
             if (inv.isNotEmpty()) {
-                SectionTitle("Invité(e)s (${inv.size})")
-                CardBox { inv.forEach { i -> Text("• " + i.s("nom") + i.s("ppr").let { if (it.isEmpty()) "" else "  (PPR $it)" }, fontSize = 13.5.sp, modifier = Modifier.padding(vertical = 2.dp)) } }
+                SectionTitle(peopleLabel(Ref.type(t)) + " (${inv.size})")
+                CardBox { inv.forEach { i ->
+                    Column(Modifier.fillMaxWidth().clickable(enabled = Store.byId("enseignants", i.s("enseignantId")) != null) { Nav.push(Scr.EnsDetail(i.s("enseignantId"))) }.padding(vertical = 3.dp)) {
+                        Text("• " + i.s("nom") + i.s("ppr").let { if (it.isEmpty()) "" else "  (PPR $it)" }, fontSize = 13.5.sp)
+                        if (i.s("etablissementNom").isNotEmpty()) Text(i.s("etablissementNom"), color = InkFaint, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp))
+                    }
+                } }
             }
             if (Ref.type(t) in Ref.TEAMS) TeamsSummary(t)
             if (Ref.type(t) == "validation_ts") TsSection(t)
@@ -320,6 +335,9 @@ fun TaskDetailScreen(id: String) {
         onDismiss = { askDelete = false }) { Store.delete("tasks", id); Nav.pop() }
 }
 
+/** Intitulé de la liste des personnes selon le type de tâche. */
+fun peopleLabel(ty: String): String = when (ty) { in Ref.GROUP -> "Participant(e)s"; "cours_experimental" -> "Enseignant(e)s qui assistent"; else -> "Invité(e)s" }
+
 const val WEB_URL = "https://elarbiemail.github.io/carnet-inspection/"
 
 @Composable
@@ -340,6 +358,7 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? =
                 val e = Store.byId("enseignants", ensId); if (e != null && e.s("etablissementId").isNotEmpty()) { put("etablissementId", e.s("etablissementId")); put("etablissementNom", etabName(e.s("etablissementId"))) }
             }
         }
+        moveTeacherToInvites(o)
         mutableStateOf(o)
     }
     var tick by remember { mutableIntStateOf(0) }
@@ -354,7 +373,10 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? =
     ScreenScaffold(if (orig == null) "Nouvelle tâche" else "Modifier la tâche", { Nav.pop() }, actions = {
         TextButton(onClick = {
             val o = t.value
-            if (o.s("titre").isBlank()) o.put("titre", autoTaskTitle(o))
+            val tyS = Ref.type(o)
+            if ((tyS in Ref.SINGLE_ENS || tyS in Ref.ETAB_ONLY || tyS in Ref.TEAMS) && o.arr("invites").isNotEmpty()) o.put("invites", JSONArray())
+            normalizeTask(o)
+            refreshAutoTitle(o, orig)
             Store.upsert("tasks", o)
             // titularisation prononcée : l'enseignant(e) stagiaire devient titulaire
             val ensT = if (Ref.type(o) == "titularisation" && o.s("decision") == "admis") Store.byId("enseignants", o.s("enseignantId"))?.takeIf { it.s("statut") == "stagiaire" } else null
@@ -367,7 +389,8 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? =
         }) { BtnText("Enregistrer", color = OnBrand, fontWeight = FontWeight.Bold) }
     }) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(14.dp)) {
-            SelectField("Type de tâche", Ref.TASK_TYPES, g("taskType").ifEmpty { "inspection" }, { set("taskType", it) })
+            val ty = Ref.type(t.value).also { tick }
+            SelectField("Type de tâche", Ref.TASK_TYPES, ty, { set("taskType", it); set("sousType", ""); moveTeacherToInvites(t.value); tick++ })
             TextFieldRow("Titre (vide = automatique : ${autoTaskTitle(t.value)})", g("titre"), { set("titre", it) })
             DateField("Date", g("echeance"), { set("echeance", it) })
             Reminders.vacanceFor(g("echeance"))?.let { vac -> Text("Attention : cette date tombe pendant « ${vac.s("nom")} ».", color = Warn, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold) }
@@ -376,14 +399,15 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? =
                 TimeField("Fin", g("heureFin"), { set("heureFin", it) }, Modifier.weight(1f))
             }
             TextFieldRow("Lieu", g("lieu"), { set("lieu", it) })
-            PickField("Établissement", g("etablissementNom").ifEmpty { etabName(g("etablissementId")) }) { pickEtab = true }
-            val ty = g("taskType").ifEmpty { "inspection" }
-            if (ty !in Ref.TEAMS && (ty !in Ref.MULTI_INV || ty == "cours_experimental"))
-                PickField(if (ty == "cours_experimental") "Enseignant(e) qui présente la leçon" else "Enseignant(e)", g("enseignantNom").ifEmpty { ensName(g("enseignantId")) }) { pickEns = true }
+            if (ty !in Ref.GROUP && ty !in Ref.TEAMS)
+                PickField(when (ty) { in Ref.ETAB_ONLY -> "Établissement concerné"; "cours_experimental" -> "Établissement d'accueil"; else -> "Établissement" },
+                    etabName(g("etablissementId")).ifEmpty { g("etablissementNom") }) { pickEtab = true }
+            if (ty !in Ref.GROUP && ty !in Ref.TEAMS && ty !in Ref.ETAB_ONLY)
+                PickField(when (ty) { "cours_experimental" -> "Enseignant(e) qui présente la leçon"; "titularisation" -> "Enseignant(e) à titulariser"; else -> "Enseignant(e)" }, g("enseignantNom").ifEmpty { ensName(g("enseignantId")) }) { pickEns = true }
             SelectField("Statut", Ref.WORKFLOW, Ref.statut(t.value).also { tick }, { set("statut", it) })
             SelectField("Priorité", Ref.PRIORITES, g("priorite").ifEmpty { "moyenne" }, { set("priorite", it) })
-            if (g("taskType") == "inspection") SelectField("Appréciation globale", Ref.NOTE_SCALE.associateWith { it }, g("noteGlobale"), { set("noteGlobale", it) }, allowEmpty = true)
-            if (g("taskType") == "titularisation") {
+            if (ty == "inspection") SelectField("Appréciation globale", Ref.NOTE_SCALE.associateWith { it }, g("noteGlobale"), { set("noteGlobale", it) }, allowEmpty = true)
+            if (ty == "titularisation") {
                 SectionTitle("Jury et résultat")
                 for (i in 0..1) {
                     val m = t.value.arr("jury").getOrNull(i).also { tick }
@@ -395,9 +419,10 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? =
                 TextFieldRow("Classe observée", g("classe"), { set("classe", it) })
                 if (g("decision") == "admis") Text("À l'enregistrement, la fiche de l'enseignant(e) passera au statut « Titulaire ».", color = InkFaint, fontSize = 12.sp)
             }
-            if (g("taskType") == "reunion_distance") TextFieldRow("Lien de connexion", g("lienConnexion"), { set("lienConnexion", it) })
+            if (ty == "formation") SelectField("Modalité", Ref.MODALITES, g("modalite").ifEmpty { "presentiel" }, { set("modalite", it) })
+            if (ty == "reunion_distance" || (ty == "formation" && g("modalite") == "distance")) TextFieldRow("Lien de connexion", g("lienConnexion"), { set("lienConnexion", it) })
             TextFieldRow("Notes", g("description"), { set("description", it) }, multiline = true)
-            if (g("taskType") == "formation") {
+            if (ty == "formation") {
                 SectionTitle("Session de formation")
                 val fo = t.value.optJSONObject("formation") ?: JSONObject().also { t.value.put("formation", it) }
                 listOf("sujet" to "الموضوع — Thème", "organisateur" to "الجهة المنظمة — Organisateur", "formateurs" to "المكون(ون) — Formateur(s)",
@@ -406,8 +431,8 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? =
                     .forEach { (k, l) -> TextFieldRow(l, fo.s(k).also { tick }, { fo.put(k, it); tick++ }, multiline = true) }
             }
             if (ty in Ref.TEAMS) { TeamsEditor(t.value, tick) { tick++ }; SubtasksEditor(t.value, tick) { tick++ } }
-            if (ty !in Ref.SINGLE_ENS && ty !in Ref.TEAMS) {
-            SectionTitle("Invité(e)s (${t.value.arr("invites").size.also { tick }})")
+            if (ty !in Ref.SINGLE_ENS && ty !in Ref.TEAMS && ty !in Ref.ETAB_ONLY) {
+            SectionTitle(peopleLabel(ty) + " (${t.value.arr("invites").size.also { tick }})")
             CardBox {
                 t.value.arr("invites").forEachIndexed { i, iv ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -420,8 +445,13 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? =
                         }) { Icon(Icons.Default.Delete, "Retirer", tint = Danger) }
                     }
                 }
-                OutlinedButton(onClick = { pickInv = true }) { Icon(Icons.Default.Person, null); Spacer(Modifier.width(6.dp)); Text("Choisir les invité(e)s", maxLines = 1, softWrap = false) }
+                OutlinedButton(onClick = { pickInv = true }) { Icon(Icons.Default.Person, null); Spacer(Modifier.width(6.dp)); Text(if (ty in Ref.GROUP) "Choisir les participant(e)s" else "Choisir les enseignant(e)s", maxLines = 1, softWrap = false) }
             }
+            }
+            if (ty in Ref.GROUP || ty in Ref.TEAMS || ty == "cours_experimental") {
+                val le = taskEtabList(t.value).also { tick }
+                SectionTitle("Établissements concernés (${le.size})")
+                CardBox { Text(if (le.isEmpty()) (if (ty in Ref.TEAMS) "Selon les membres des équipes." else "Selon les participant(e)s choisi(e)s.") else le.joinToString("\n") { "• " + it.nom }, fontSize = 13.5.sp, color = if (le.isEmpty()) InkFaint else Ink) }
             }
             Spacer(Modifier.height(40.dp))
         }
@@ -429,7 +459,7 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? =
     if (pickEtab) PickerDialog("Établissement", Store.etabs(), { it.s("nom") }, { zoneName(it.s("zoneId")) }, { pickEtab = false }) { e ->
         set("etablissementId", e?.s("id")); set("etablissementNom", e?.s("nom") ?: "")
         val ens = Store.byId("enseignants", g("enseignantId"))
-        if (e != null && ens != null && ens.s("etablissementId") != e.s("id")) { set("enseignantId", null); set("enseignantNom", "") }
+        if (e != null && ens != null && ens.s("etablissementId") != e.s("id") && Ref.type(t.value) != "cours_experimental") { set("enseignantId", null); set("enseignantNom", "") }
         pickEtab = false
     }
     if (pickJury >= 0) {
@@ -451,19 +481,22 @@ fun TaskEditScreen(id: String?, etabId: String?, ensId: String?, type: String? =
     }
     if (pickInv) {
         val cur = t.value.arr("invites").map { it.s("enseignantId") }.filter { it.isNotEmpty() }.toSet()
-        MultiTeacherPicker(initial = cur, etabId = g("etablissementId"), onDismiss = { pickInv = false }) { picked ->
-            val keep = t.value.arr("invites").filter { it.s("enseignantId").isEmpty() }
+        val tyI = Ref.type(t.value)
+        MultiTeacherPicker(initial = cur, etabId = if (tyI in Ref.MULTI_INV) "" else g("etablissementId"), onDismiss = { pickInv = false },
+            exclude = if (tyI == "cours_experimental") setOf(g("enseignantId")) else emptySet()) { picked ->
+            val old = t.value.arr("invites"); val keep = old.filter { it.s("enseignantId").isEmpty() }
             val n = JSONArray(); keep.forEach { n.put(it) }
-            picked.forEach { e -> n.put(JSONObject().put("enseignantId", e.s("id")).put("nom", e.s("nom")).put("ppr", e.s("ppr")).put("etablissementNom", etabName(e.s("etablissementId")))) }
+            picked.forEach { e -> n.put(old.firstOrNull { it.s("enseignantId") == e.s("id") } ?: inviteOf(e)) }
             t.value.put("invites", n); tick++; pickInv = false
         }
     }
     if (pickEns) {
-        val et = g("etablissementId")
+        val exp = Ref.type(t.value) == "cours_experimental"
+        val et = if (exp) "" else g("etablissementId")
         val items = Store.enseignants().filter { et.isEmpty() || it.s("etablissementId") == et }
         PickerDialog("Enseignant(e)", items, { it.s("nom") }, { listOf(it.s("ppr"), etabName(it.s("etablissementId"))).filter { s -> s.isNotEmpty() }.joinToString(" · ") }, { pickEns = false }) { e ->
             set("enseignantId", e?.s("id")); set("enseignantNom", e?.s("nom") ?: "")
-            if (e != null && e.s("etablissementId").isNotEmpty()) { set("etablissementId", e.s("etablissementId")); set("etablissementNom", etabName(e.s("etablissementId"))) }
+            if (e != null && e.s("etablissementId").isNotEmpty() && (!exp || g("etablissementId").isEmpty())) { set("etablissementId", e.s("etablissementId")); set("etablissementNom", etabName(e.s("etablissementId"))) }
             pickEns = false
         }
     }

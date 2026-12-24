@@ -287,6 +287,9 @@ object Store {
                 val id = inv.optJSONObject(i)?.s("enseignantId") ?: ""
                 if (id.isNotEmpty()) { linked = true; if (id in enIds) inScope = true }
             }
+            t.arr("equipes").flatMap { it.arr("membres") }.forEach { m ->
+                val id = m.s("enseignantId"); if (id.isNotEmpty()) { linked = true; if (id in enIds) inScope = true }
+            }
             if (linked) inScope else "__none" in zoneFilter
         }
     }

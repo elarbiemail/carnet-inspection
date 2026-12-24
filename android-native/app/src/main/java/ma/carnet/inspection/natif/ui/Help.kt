@@ -52,7 +52,8 @@ val HELP = listOf(
         "Le bandeau Google Drive indique la dernière synchronisation ; « Synchroniser » envoie et récupère les modifications."), Scr.Tab(0)),
     HelpTopic("taches", "Les tâches", "taches", listOf(
         "Filtrez par statut ou par type avec les puces, cherchez par mot-clé.",
-        "Le bouton + crée une tâche : type, date, heure, lieu, établissement, enseignant(e), invité(e)s.",
+        "Le bouton + crée une tâche : type, date, heure, lieu, puis les personnes selon le type.",
+        "Inspection, visite : un(e) seul(e) enseignant(e). Formation et réunions : plusieurs participant(e)s, tous leurs établissements s'affichent. Audit : l'établissement concerné.",
         "Une tâche prévue pendant des vacances est signalée, et un rappel est envoyé avant son début (Paramètres → Notifications)."), Scr.Tab(1)),
     HelpTopic("tache", "Fiche d'une tâche et documents", "tache", listOf(
         "Touchez une étape du suivi (À planifier → Réalisée → Rapport…) pour faire avancer la tâche.",

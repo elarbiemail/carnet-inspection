@@ -131,7 +131,7 @@ fun EtabDetailScreen(id: String) {
             SectionTitle("Enseignant(e)s affecté(e)s (${ens.size}) · ${ens.count { it.s("genre") == "F" }} F · ${ens.count { it.s("genre") == "H" }} H")
             ens.forEach { TeacherRow(it) }
             OutlinedButton(onClick = { Nav.push(Scr.EnsEdit(null, id)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Icon(Icons.Default.Add, null); Text("Ajouter un(e) enseignant(e)") }
-            val tasks = Store.list("tasks").filter { it.s("etablissementId") == id }.sortedByDescending { it.s("echeance") }
+            val tasks = Store.list("tasks").filter { x -> taskEtabList(x).any { it.id == id } }.sortedByDescending { it.s("echeance") }
             SectionTitle("Tâches (${tasks.size})")
             tasks.take(30).forEach { TaskCard(it) }
             OutlinedButton(onClick = { Nav.push(Scr.TaskEdit(null, etabId = id)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Icon(Icons.Default.Add, null); Text("Nouvelle tâche dans cet établissement") }

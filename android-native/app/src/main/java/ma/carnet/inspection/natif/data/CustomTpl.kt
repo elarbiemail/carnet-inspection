@@ -30,7 +30,7 @@ object CustomTpl {
             "app.nom" to "Carnet d'Inspection", "date.jour" to fmtDate(today), "date.jour_ar" to Docs.dateAr(today),
             "annee_scolaire" to LocalDate.now().let { if (it.monthValue >= 9) "${it.year}/${it.year + 1}" else "${it.year - 1}/${it.year}" },
             "doc.date" to fmtDate(d.s("date")), "doc.date_ar" to Docs.dateAr(d.s("date")), "doc.titre" to d.s("titre"),
-            "tache.titre" to t.s("titre"), "tache.type" to (Ref.TASK_TYPES[Ref.type(t)] ?: ""), "tache.type_ar" to (Docs.TT_AR[Ref.type(t)] ?: ""),
+            "tache.titre" to t.s("titre"), "tache.type" to taskTypeLabel(t), "tache.type_ar" to (Docs.TT_AR[Ref.type(t)] ?: ""),
             "tache.date" to fmtDate(ech), "tache.date_ar" to (if (ech.isEmpty()) "" else Docs.dateAr(ech)), "tache.heure" to taskTime(t), "tache.heure_fin" to t.s("heureFin"),
             "tache.lieu" to t.s("lieu").ifEmpty { et?.s("nom") ?: "" }, "tache.description" to t.s("description"), "tache.statut" to (Ref.WORKFLOW[Ref.statut(t)] ?: ""),
             "tache.nb_invites" to t.arr("invites").size.toString(), "tache.lien" to t.s("lienConnexion"),

@@ -34,6 +34,7 @@ object Docs {
         "observation_examen" to listOf("observation", "rapport", "bordereau"),
         "conception_examen" to listOf("rapport", "bordereau"),
         "validation_ts" to listOf("bordereau"),
+        "audit" to listOf("lettre_information", "demande_voiture", "rapport", "bordereau"),
         "titularisation" to listOf("lettre_information", "demande_voiture", "observation", "rapport_inspection", "bordereau"),
         "autre" to listOf("rapport", "bordereau")
     )
@@ -43,7 +44,7 @@ object Docs {
     val TT_AR = mapOf("inspection" to "زيارة تفتيشية", "visite_conseil" to "زيارة تأطيرية", "reunion_pedagogique" to "لقاء تربوي",
         "cours_experimental" to "درس تجريبي", "formation" to "دورة تكوينية", "reunion_distance" to "اجتماع عن بعد",
         "reunion_administrative" to "اجتماع إداري", "recherche_action" to "بحث تدخلي", "observation_examen" to "تتبع امتحان",
-        "conception_examen" to "إعداد امتحان", "validation_ts" to "المصادقة على جداول الحصص", "titularisation" to "الترسيم", "autre" to "نشاط تربوي")
+        "conception_examen" to "إعداد امتحان", "validation_ts" to "المصادقة على جداول الحصص", "titularisation" to "الترسيم", "audit" to "افتحاص مؤسسة", "autre" to "نشاط تربوي")
 
     fun label(d: JSONObject): String = if (d.s("type") == "custom") d.s("titre").ifEmpty { "Document personnalisé" } else LABELS[d.s("type")] ?: d.s("titre").ifEmpty { d.s("type") }
     fun isRtl(d: JSONObject): Boolean = if (d.s("type") == "custom") d.optBoolean("rtl") else d.s("type") in RTL
@@ -135,7 +136,9 @@ object Docs {
             .put("titre", LABELS[type] ?: type).put("date", task.s("echeance").ifEmpty { LocalDate.now().toString() })
         val inv = task.arr("invites"); val p = Store.profil()
         val ens = Store.byId("enseignants", task.s("enseignantId"))
-        val lieu = task.s("lieu").ifEmpty { taskEtabName(task) }
+        // plusieurs établissements : aucun n'est le lieu de l'activité, le champ « Lieu » reste à compléter
+        val lieu = task.s("lieu").ifEmpty { taskEtabList(task).let { if (it.size == 1) it[0].nom else "" } }
+        val typeAr = TT_AR[Ref.type(task)]?.let { it + if (Ref.type(task) == "formation" && task.s("modalite") == "distance") " عن بعد" else "" }
         when (type) {
             "presence" -> {
                 val rows = JSONArray()
@@ -156,7 +159,7 @@ object Docs {
             "attestation" -> d.put("beneficiaireNom", taskEnsName(task)).put("fonction", "Enseignant(e)").put("objet", task.s("titre")).put("lieu", lieu).put("texteLibre", "")
             "demande_voiture" -> d.put("destinataire", "المدير الإقليمي").put("objet", "طلب سيارة المصلحة").put("heureDepart", taskTime(task)).put("heureRetour", task.s("heureFin")).put("destination", "").put("corpsLibre", "")
             "lettre_information" -> {
-                d.put("destinataire", "المدير الإقليمي").put("objet", TT_AR[Ref.type(task)] ?: task.s("titre")).put("lieu", lieu)
+                d.put("destinataire", "المدير الإقليمي").put("objet", typeAr ?: task.s("titre")).put("lieu", lieu)
                 d.put("invites", JSONArray(inv.map { it }))
                 val quand = dateAr(task.s("echeance")) + (if (taskTime(task).isNotEmpty()) " على الساعة " + taskTime(task) else "")
                 if (Ref.type(task) == "titularisation") {
@@ -166,8 +169,8 @@ object Docs {
                         "، وفق الجدولة الزمنية المبينة في الجدول أسفله، وذلك لاتخاذ الإجراءات اللازمة.")
                 } else
                 d.put("corps", if (inv.isNotEmpty())
-                    "يشرفني أن أطلب منكم دعوة السيدات والسادة الأساتذة الواردة أسماؤهم في الجدول أسفله لحضور " + (TT_AR[Ref.type(task)] ?: "لقاء تربوي") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + "."
-                else "يشرفني أن أخبركم بأنني سأقوم ب" + (TT_AR[Ref.type(task)] ?: "زيارة تربوية") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + ".")
+                    "يشرفني أن أطلب منكم دعوة السيدات والسادة الأساتذة الواردة أسماؤهم في الجدول أسفله لحضور " + (typeAr ?: "لقاء تربوي") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + "."
+                else "يشرفني أن أخبركم بأنني سأقوم ب" + (typeAr ?: "زيارة تربوية") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + ".")
             }
             "rapport_inspection" -> {
                 d.put("enseignantNom", taskEnsName(task)).put("lieu", taskEtabName(task).ifEmpty { lieu }).put("classe", "").put("matiere", ens?.s("matiere") ?: "")
