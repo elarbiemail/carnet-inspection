@@ -170,7 +170,7 @@ var ScanTS = (function(){
   }
 
   /* ---- Rapprochement avec les fiches enseignant(e)s ---- */
-  function mots(s){ return arabe(plain(s)).replace(/[^a-z\u0621-\u064a]+/g,' ').split(' ').filter(function(w){ return w.length>1 && w!=='el' && w!=='ال'; }).map(function(w){ return w.replace(/^ال(?=...)/,''); }); }
+  function mots(s){ return arabe(plain(s)).replace(/[^a-z\u0621-\u064a]+/g,' ').replace(/(^| )(ابو|عبد|بن|ايت|ait|ben|abou|abd|abdel|abdou|bou) /g,'$1$2').split(' ').filter(function(w){ return w.length>1 && w!=='el' && w!=='ال'; }).map(function(w){ return w.replace(/^ال(?=...)/,''); }); }
   function parente(a, b){
     var x = mots(a), y = mots(b); if(!x.length || !y.length) return 0;
     if(x.length>y.length){ var t = x; x = y; y = t; }
@@ -424,7 +424,7 @@ var ScanTS = (function(){
     if(!p || !p.horaire.length) return s2; if(!s2 || !s2.horaire.length) return p;
     var A = H(p), B = H(s2), o = {horaire:[]}, k, ecart = 0, seuls = 0;
     for(k in A){ var x = A[k], y = B[k]; if(y){ var meme = cle(y.classe)===cle(x.classe) || proche(x.classe, y.classe); if(meme) x.sur = true; else if(y.sur && y.classe!=='Classe ?'){ x.sur = false; ecart++; } if(!x.salle) x.salle = y.salle; } o.horaire.push(x); }
-    for(k in B) if(!A[k] && B[k].sur){ B[k].sur = false; seuls++; o.horaire.push(B[k]); }
+    for(k in B) if(!A[k] && B[k].sur && !p.recoupe){ B[k].sur = false; seuls++; o.horaire.push(B[k]); }
     var f = fiche({nom:p.nom||s2.nom, nomAr:p.nomAr||s2.nomAr, ppr:p.ppr||s2.ppr, etablissement:p.etablissement||s2.etablissement, matiere:p.matiere||s2.matiere, recap:p.recap.length ? p.recap : s2.recap, totalHeures:p.total||s2.total,
       horaire:o.horaire.map(function(x){ return {jour:JOURS[x.j], debut:hhmm(x.a), fin:hhmm(x.b), classe:x.classe, salle:x.salle, sur:x.sur}; })});
     if(ecart) f.alertes.push(ecart+' case(s) lue(s) différemment par les deux moteurs.');
