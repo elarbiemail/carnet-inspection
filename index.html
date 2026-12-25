@@ -518,6 +518,7 @@
   }
 </style>
 <link rel="stylesheet" href="taches-animations.css">
+<script src="controle-service.js"></script>
 <link rel="stylesheet" href="theme-futuriste.css">
 <link rel="stylesheet" href="themes-apparence.css">
 </head>
@@ -1189,6 +1190,35 @@
       .sort(function(a,b){ return (a.nom||'').localeCompare(b.nom||''); }).map(tsFeuilleFromEns);
     t.feuilles = t.feuilles.concat(add);
     return add.length;
+  }
+  /* ---- Contrôle automatique (controle-service.js, même moteur que Mac, Android et iNSPECTAPP) ----
+     Un tableau conforme au guide est validé ; un écart ou un doute reste « en attente », avec ses motifs. La
+     décision de l'inspecteur n'est jamais modifiée. */
+  function tsEtabId(t){ if(t.etablissementId) return t.etablissementId; var l = taskEtabList(t); if(l.length!==1) return ''; var k = normalizeSearch(l[0].nom).trim(), et = l[0].id ? null : state.etablissements.find(function(x){ return normalizeSearch(x.nom).trim()===k || normalizeSearch(x.nomFr||'').trim()===k; }); return l[0].id || (et ? et.id : ''); }
+  function tsEns(f){ return state.enseignants.find(function(x){ return x.id===f.enseignantId; }) || null; }
+  function tsControler(t, list){
+    if(typeof ControleTS==='undefined') return null;
+    var n = {conforme:0, doute:0, ecart:0};
+    (list||t.feuilles||[]).forEach(function(f){
+      var e = tsEns(f) || {nom:f.nom, ppr:f.ppr, horaire:[]}, et = state.etablissements.find(function(x){ return x.id===(e.etablissementId||tsEtabId(t)); }) || {};
+      var autres = state.enseignants.filter(function(x){ return x.id!==e.id && e.etablissementId && x.etablissementId===e.etablissementId && (x.horaire||[]).length && normalizeSearch(x.matiere||'')===normalizeSearch(e.matiere||''); });
+      var c = ControleTS.controler(e, {cycle:et.cycle, type:et.type}, autres, {tolerance:!!t.tsTolerance});
+      ControleTS.appliquer(f, c, nowIso()); n[c.verdict]++;
+    });
+    return n;
+  }
+  function tsControleTxt(n){ return n ? (n.conforme ? n.conforme+' conforme(s)' : 'Aucun conforme')+' · '+(n.doute+n.ecart)+' à examiner' : 'Contrôle indisponible : rechargez la page.'; }
+  function tsPerime(f){ var e = tsEns(f); return !!(f.controle && e && typeof ControleTS!=='undefined' && ControleTS.signature(e.horaire)!==f.controle.signature); }
+  function tsObsAr(txt){ return typeof ControleTS==='undefined' ? String(txt||'') : ControleTS.arabe(txt); }
+  function tsControleHtml(f){
+    var c = f.controle; if(!c) return '';
+    var col = {ecart:'var(--danger,#c0392b)', doute:'var(--warn,#c77d0a)', conforme:'var(--ok,#2e9e5b)', info:'var(--ink-faint)'};
+    var nE = (c.motifs||[]).filter(function(m){ return m.g==='ecart'; }).length, nD = (c.motifs||[]).filter(function(m){ return m.g==='doute'; }).length, vol = String(c.volume).replace('.', ',')+' h / '+c.requis+' h';
+    var tete = c.verdict==='conforme' ? 'Conforme au guide' : [nE ? nE+' écart(s)' : '', nD ? nD+' point(s) à vérifier' : ''].filter(Boolean).join(' · ');
+    return '<details class="ts-ctl" style="margin-top:7px;font-size:12.5px;"'+(c.verdict!=='conforme' && (f.statut||'en_attente')==='en_attente' ? ' open' : '')+'><summary style="cursor:pointer;font-weight:600;color:'+col[c.verdict]+';">'+esc(tete)+' <span style="font-weight:400;color:var(--ink-faint);">· '+vol+(f.auto ? ' · validé par l\'application' : '')+'</span></summary>'+
+      (tsPerime(f) ? '<p style="margin:5px 0;color:'+col.doute+';">L\'emploi du temps a changé depuis ce contrôle : relancez-le.</p>' : '')+
+      '<ul style="margin:6px 0 0;padding-left:16px;line-height:1.5;">'+['ecart','doute','info'].map(function(g){ return (c.motifs||[]).filter(function(m){ return m.g===g; }).map(function(m){
+        return '<li style="color:'+col[g]+';"><span style="color:var(--ink-soft);">'+esc(m.fr)+(m.page ? ' <span style="color:var(--ink-faint);">(guide p. '+m.page+')</span>' : '')+'</span></li>'; }).join(''); }).join('')+'</ul></details>';
   }
   /* Historique des validations d'un(e) enseignant(e), la plus récente d'abord. */
   function tsHistoryForEns(ensId){
@@ -7780,11 +7810,11 @@
   function bordereauTsLists(d, task){
     if(task && task.taskType==='validation_ts'){
       var et = etabNameLang('ar', task.etablissementId, task.etablissementNom || etabName(task.etablissementId) || '');
-      var row = function(f){ return { etablissement: et, enseignant: ensNameLang('ar', f.enseignantId, f.nom||''), ppr: f.ppr||'', observation: f.observation||'' }; };
+      var row = function(f){ return { etablissement: et, enseignant: ensNameLang('ar', f.enseignantId, f.nom||''), ppr: f.ppr||'', observation: tsObsAr(f.observation) }; };
       var fs = (task.feuilles||[]).slice().sort(function(a,b){ return (a.nom||'').localeCompare(b.nom||''); });
       return { val: fs.filter(function(f){ return f.statut==='validee'; }).map(row), nv: fs.filter(function(f){ return f.statut==='non_validee'; }).map(row) };
     }
-    return { val: d.tableauxValides||[], nv: d.tableauxNonValides||[] };
+    return { val: d.tableauxValides||[], nv: (d.tableauxNonValides||[]).map(function(r){ return Object.assign({}, r, {observation: tsObsAr(r.observation)}); }) };
   }
   function offBordereau(d, task){
     var pf = offProfil(), tsl = bordereauTsLists(d, task);
@@ -7808,19 +7838,27 @@
       P([R('ورقة إرسال',{b:true})], {align:'center', size:24, before:10, after:12, title:true}),
       { t:'table', border:true, cols:[38,16,46], rows: rows }
     ]);
+    /* Une rubrique par établissement ; pour les tableaux non validés, les remarques en arabe. */
     function annex(title, list, withObs){
-      var rr = [{ cells:[ C([P([R('المؤسسة',{b:true})],{align:'center', size:11})]), C([P([R('اسم الأستاذ(ة)',{b:true})],{align:'center', size:11})]), C([P([R('رقم التأجير',{b:true})],{align:'center', size:11})]) ]
-        .concat(withObs ? [C([P([R('الملاحظات',{b:true})],{align:'center', size:11})])] : []) }];
-      list.slice().sort(function(a,b){ return (a.etablissement||'').localeCompare(b.etablissement||''); }).forEach(function(r){
-        rr.push({ cantSplit:true, cells:[ C([P(r.etablissement||'',{size:11})]), C([P(r.enseignant||'',{size:11})]), C([P(r.ppr||'',{size:11, align:'center'})]) ].concat(withObs ? [C([P(r.observation||'',{size:10.5})])] : []) });
+      var par = {}, noms = [];
+      list.forEach(function(r){ var k = String(r.etablissement||'').trim(); if(!par[k]){ par[k] = []; noms.push(k); } par[k].push(r); });
+      noms.sort(function(a,b){ return a.localeCompare(b); });
+      var T = function(x){ return C([P([R(x,{b:true})],{align:'center', size:11})]); };
+      blocks.push(P([R(title,{b:true})], {size:12.5, before:12, after:4}));
+      noms.forEach(function(k){
+        var rr = [{ cells:[T('ر.ت'), T('اسم الأستاذ(ة)'), T('رقم التأجير')].concat(withObs ? [T('الملاحظات')] : []) }];
+        par[k].sort(function(a,b){ return (a.enseignant||'').localeCompare(b.enseignant||''); }).forEach(function(r, i){
+          var obs = String(r.observation||'').split('\n').filter(function(x){ return x.trim(); });
+          rr.push({ cantSplit: obs.length<8, cells:[ C([P(String(i+1),{size:11, align:'center'})]), C([P(r.enseignant||'',{size:11})]), C([P(r.ppr||'',{size:11, align:'center'})]) ].concat(withObs ? [C(obs.length ? obs.map(function(x){ return P(x,{size:10.5}); }) : [P('')])] : []) });
+        });
+        blocks.push(P([R('المؤسسة : ',{b:true}), R((k||'—')+' ('+par[k].length+')')], {size:11.5, before:6, after:3}));
+        blocks.push({ t:'table', border:true, cols: withObs ? [7,25,14,54] : [8,60,32], rows: rr });
       });
-      blocks.push(P([R(title,{b:true})], {size:12, before:12, after:4}));
-      blocks.push({ t:'table', border:true, cols: withObs ? [26,28,14,32] : [36,40,24], rows: rr });
     }
     blocks.push(P('التوقيع', {size:11, align:'left', before:14}));
     blocks.push({t:'sigimg', align:'left'});
     if(nv) annex('لائحة جداول الحصص المصادق عليها', tsl.val, false);
-    if(nnv) annex('لائحة جداول الحصص غير المصادق عليها', tsl.nv, true);
+    if(nnv) annex('جداول الحصص غير المصادق عليها والملاحظات حسب المؤسسة', tsl.nv, true);
     return { type:'bordereau', rtl:true, margin:15, size:11, fontCss:"Arial,'Traditional Arabic',sans-serif", fontDocx:'Arial', blocks: blocks };
   }
   /* ---- Lettre d'information (رسالة إخبارية) ---- */
@@ -10067,18 +10105,22 @@
      remarques (texte libre ou remarques usuelles du guide). Chaque changement est enregistré tout de
      suite dans la tâche. */
   function tsTaskSectionHtml(t){
-    var fs = (t.feuilles||[]).slice().sort(function(a,b){ return (a.nom||'').localeCompare(b.nom||''); });
+    var rang = function(f){ return (f.statut||'en_attente')==='en_attente' ? 0 : f.statut==='non_validee' ? 1 : 2; };
+    var fs = (t.feuilles||[]).slice().sort(function(a,b){ return rang(a)-rang(b) || (a.nom||'').localeCompare(b.nom||''); });
     var n = function(st){ return fs.filter(function(f){ return f.statut===st; }).length; };
     var nEtab = state.enseignants.filter(function(e){ return e.etablissementId===t.etablissementId; }).length;
     var missing = state.enseignants.filter(function(e){ return e.etablissementId===t.etablissementId && !fs.some(function(f){ return f.enseignantId===e.id; }); }).length;
     var html = '<div class="section-label">Feuilles personnelles — tableaux de service ('+fs.length+')</div>'+
-      '<p style="font-size:12.5px;margin:0 0 8px;"><b style="color:var(--ok,#2e9e5b);">'+n('validee')+' validée(s)</b> · <b style="color:var(--danger,#c0392b);">'+n('non_validee')+' non validée(s)</b> · '+n('en_attente')+' en attente</p>';
-    if(!t.etablissementId) html += '<div class="empty" style="margin-bottom:10px;">Choisissez d\'abord l\'établissement (Modifier la tâche).</div>';
+      '<p style="font-size:12.5px;margin:0 0 8px;"><b style="color:var(--ok,#2e9e5b);">'+n('validee')+' validée(s)</b> · <b style="color:var(--danger,#c0392b);">'+n('non_validee')+' non validée(s)</b> · '+n('en_attente')+' en attente</p>'+
+      (tsEtabId(t) || fs.length ? '<div style="margin:0 0 10px;"><button class="btn primary sm" id="btnTsControle" type="button">'+ICONS.check+' Contrôler et valider automatiquement</button>'+
+        '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;margin-top:8px;"><input type="checkbox" id="tsTolerance"'+(t.tsTolerance ? ' checked' : '')+' style="margin-top:2px;"><span>Au lycée, admettre une séance de 2 h de plus que la formule du guide (une pour les classes de 4 h)</span></label>'+
+        '<p style="font-size:11.5px;color:var(--ink-faint);margin:6px 0 0;">Seuls les tableaux entièrement conformes au guide de juillet 2021 sont validés. Les écarts et les doutes restent en attente de votre décision. À vérifier sur le papier : '+(typeof ControleTS==='undefined' ? '' : esc(ControleTS.PAPIER.join(' ; ').toLowerCase()))+'.</p></div>' : '');
+    if(!tsEtabId(t)) html += '<div class="empty" style="margin-bottom:10px;">Choisissez d\'abord l\'établissement (Modifier la tâche).</div>';
     html += '<div id="tsFeuilles">'+fs.map(function(f){
       var i = (t.feuilles||[]).indexOf(f);
       return '<div class="crit-card" style="margin-bottom:8px;"><div class="cn">'+esc(f.nom)+(f.ppr ? ' <span style="font-weight:400;color:var(--ink-faint);">· PPR '+esc(f.ppr)+'</span>' : '')+'</div>'+
-        '<div class="seg" data-tsstat="'+i+'">'+TS_STATUTS.map(function(st){ return '<button type="button" data-v="'+st.v+'" aria-pressed="'+(f.statut===st.v)+'">'+st.l+'</button>'; }).join('')+'</div>'+
-        (f.statut==='non_validee' ? '<textarea data-tsobs="'+i+'" rows="2" placeholder="Remarques (motif de la non-validation)" style="margin-top:7px;width:100%;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 9px;font:inherit;">'+esc(f.observation)+'</textarea>'+
+        '<div class="seg" data-tsstat="'+i+'">'+TS_STATUTS.map(function(st){ return '<button type="button" data-v="'+st.v+'" aria-pressed="'+((f.statut||'en_attente')===st.v)+'">'+st.l+'</button>'; }).join('')+'</div>'+tsControleHtml(f)+
+        (f.statut==='non_validee' ? '<textarea data-tsobs="'+i+'" rows="2" placeholder="الملاحظات — remarques en arabe pour le bordereau" dir="auto" style="margin-top:7px;width:100%;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 9px;font:inherit;">'+esc(f.observation)+'</textarea>'+(typeof ControleTS!=='undefined' && ControleTS.resteFrancais(tsObsAr(f.observation)) ? '<p style="font-size:11.5px;color:var(--warn,#c77d0a);margin:4px 0 0;">Cette remarque est en français : elle paraîtra telle quelle dans le bordereau arabe.</p>' : '')+
           '<div class="btn-row" style="margin-top:6px;"><button class="btn ghost sm" data-tsremark="'+i+'" type="button">'+ICONS.plus+' Remarque usuelle</button><button class="btn ghost sm" data-tsrm="'+i+'" type="button">Retirer</button></div>'
           : '<div class="btn-row" style="margin-top:6px;"><button class="btn ghost sm" data-tsrm="'+i+'" type="button">Retirer</button></div>')+
         '</div>';
@@ -12263,16 +12305,23 @@
       var syncObs = function(){ document.querySelectorAll('[data-tsobs]').forEach(function(ta){ var f = tk.feuilles[parseInt(ta.getAttribute('data-tsobs'))]; if(f) f.observation = ta.value; }); };
       document.querySelectorAll('[data-tsstat]').forEach(function(seg){
         var i = parseInt(seg.getAttribute('data-tsstat'));
-        seg.querySelectorAll('button').forEach(function(b){ b.onclick = function(){ syncObs(); tk.feuilles[i].statut = b.getAttribute('data-v'); if(tk.feuilles[i].statut!=='non_validee') tk.feuilles[i].observation = tk.feuilles[i].observation || ''; tsSaveTask(tk); }; });
+        seg.querySelectorAll('button').forEach(function(b){ b.onclick = function(){ syncObs(); if(typeof ControleTS!=='undefined') ControleTS.decider(tk.feuilles[i], b.getAttribute('data-v')); else tk.feuilles[i].statut = b.getAttribute('data-v'); tk.feuilles[i].observation = tk.feuilles[i].observation || ''; tsSaveTask(tk); }; });
       });
       document.querySelectorAll('[data-tsobs]').forEach(function(ta){ ta.onchange = function(){ syncObs(); tsSaveTask(tk); }; });
       document.querySelectorAll('[data-tsremark]').forEach(function(b){ b.onclick = function(){
         syncObs(); var i = parseInt(b.getAttribute('data-tsremark'));
-        openRemarquesPicker(function(texte){ var f = tk.feuilles[i]; if(!f) return; f.observation = f.observation ? (f.observation+'; '+texte) : texte; tsSaveTask(tk); });
+        openRemarquesPicker(function(texte){ var f = tk.feuilles[i]; if(!f) return; texte = tsObsAr(texte); f.observation = f.observation ? (f.observation+'\n'+texte) : texte; tsSaveTask(tk); });
       }; });
       document.querySelectorAll('[data-tsrm]').forEach(function(b){ b.onclick = function(){ syncObs(); tk.feuilles.splice(parseInt(b.getAttribute('data-tsrm')),1); tsSaveTask(tk); }; });
+      var bc = $('btnTsControle'); if(bc) bc.onclick = function(){
+        syncObs(); if(!tk.etablissementId){ var idE = tsEtabId(tk); if(idE) tk.etablissementId = idE; }
+        if(tk.etablissementId) tsLoadEtabTeachers(tk);
+        var res = tsControler(tk); tsSaveTask(tk); toast((tk.feuilles||[]).length ? tsControleTxt(res) : 'Aucun(e) enseignant(e) dans cet établissement.');
+      };
+      var tol = $('tsTolerance'); if(tol) tol.onchange = function(){ syncObs(); tk.tsTolerance = tol.checked; var deja = (tk.feuilles||[]).filter(function(f){ return f.controle; }); var res = deja.length ? tsControler(tk, deja) : null; tsSaveTask(tk); if(res) toast(tsControleTxt(res)); };
       var bl = $('btnTsLoad'); if(bl) bl.onclick = function(){ syncObs(); var n = tsLoadEtabTeachers(tk); tsSaveTask(tk); toast(n+' enseignant(e)(s) ajouté(e)(s).'); };
-      var ba = $('btnTsAllOk'); if(ba) ba.onclick = function(){ syncObs(); (tk.feuilles||[]).forEach(function(f){ if(f.statut==='en_attente') f.statut = 'validee'; }); tsSaveTask(tk); };
+      var ba = $('btnTsAllOk'); if(ba) ba.onclick = function(){ syncObs(); var dt = (tk.feuilles||[]).filter(function(f){ return (f.statut||'en_attente')==='en_attente' && f.controle && f.controle.verdict!=='conforme'; }).length;
+        if(dt && !confirm(dt+' tableau(x) en attente présentent des écarts ou des doutes. Les valider quand même ?')) return; (tk.feuilles||[]).forEach(function(f){ if(f.statut==='en_attente') f.statut = 'validee'; }); tsSaveTask(tk); };
       var b1 = $('btnTsAddOne'); if(b1) b1.onclick = function(){ syncObs(); openEnsPicker({ multi:true, etabId: tk.etablissementId, title:'Feuilles personnelles à ajouter',
         selectedIds: (tk.feuilles||[]).map(function(f){ return f.enseignantId; }),
         onPickMany: function(list){ tk.feuilles = tk.feuilles || []; list.forEach(function(e){ if(!tk.feuilles.some(function(f){ return f.enseignantId===e.id; })) tk.feuilles.push(tsFeuilleFromEns(e)); }); tsSaveTask(tk); } }); };

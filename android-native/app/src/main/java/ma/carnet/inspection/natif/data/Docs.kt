@@ -555,12 +555,16 @@ object Docs {
                 if (d.s("observations").isNotBlank()) sb.append(para(d.s("observations")))
                 val fs = task.arr("feuilles")
                 if (Ref.type(task) == "validation_ts" && fs.isNotEmpty()) {
-                    val st = mapOf("validee" to "مصادق عليه", "non_validee" to "غير مصادق عليه", "en_attente" to "في الانتظار")
                     val et = Store.byId("etablissements", task.s("etablissementId"))
-                    sb.append("<h2>جداول الحصص — ${h(et?.s("nomAr")?.ifBlank { null } ?: taskEtabName(task))}</h2>")
-                    val cnt = fs.groupingBy { it.s("statut").ifEmpty { "en_attente" } }.eachCount()
-                    sb.append("<p class=\"tsum\">عدد الجداول : ${fs.size} — مصادق عليها : ${cnt["validee"] ?: 0} — غير مصادق عليها : ${cnt["non_validee"] ?: 0} — في الانتظار : ${cnt["en_attente"] ?: 0}</p>")
-                    sb.append(table(listOf("ر.ت", "الاسم الكامل", "رقم التأجير", "الحالة", "ملاحظات"), fs.sortedBy { norm(it.s("nom")) }.mapIndexed { i, f -> listOf("${i + 1}", ensNomAr(f.s("enseignantId"), f.s("nom")), f.s("ppr"), st[f.s("statut").ifEmpty { "en_attente" }] ?: "", f.s("observation")) }, listOf(6, 28, 14, 16, 36)))
+                    val etAr = et?.s("nomAr")?.ifBlank { null } ?: taskEtabName(task)
+                    val g = fs.sortedBy { norm(it.s("nom")) }.groupBy { it.s("statut").ifEmpty { "en_attente" } }
+                    val ok = g["validee"].orEmpty(); val non = g["non_validee"].orEmpty(); val att = g["en_attente"].orEmpty()
+                    sb.append("<h2>جداول الحصص — المؤسسة : ${h(etAr)}</h2>")
+                    sb.append("<p class=\"tsum\">عدد الجداول : ${fs.size} — مصادق عليها : ${ok.size} — غير مصادق عليها : ${non.size}" + (if (att.isNotEmpty()) " — في الانتظار : ${att.size}" else "") + "</p>")
+                    fun nom(f: JSONObject) = ensNomAr(f.s("enseignantId"), f.s("nom"))
+                    if (ok.isNotEmpty()) sb.append("<h2>لائحة جداول الحصص المصادق عليها</h2>").append(table(listOf("ر.ت", "الاسم الكامل", "رقم التأجير"), ok.mapIndexed { i, f -> listOf("${i + 1}", nom(f), f.s("ppr")) }, listOf(8, 60, 32)))
+                    if (non.isNotEmpty()) sb.append("<h2>جداول الحصص غير المصادق عليها والملاحظات</h2>")
+                        .append(table(listOf("ر.ت", "الاسم الكامل", "رقم التأجير", "الملاحظات"), non.mapIndexed { i, f -> listOf("${i + 1}", nom(f), f.s("ppr"), ControleTS.arabe(f.s("observation")).first) }, listOf(7, 25, 14, 54)))
                 }
                 sb.append(faitA(true, d.s("date"))).append(signature(ctx, true, "التوقيع"))
             }

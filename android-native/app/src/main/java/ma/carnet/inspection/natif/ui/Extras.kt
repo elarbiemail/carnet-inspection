@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -63,29 +64,86 @@ fun RemarquesPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
 }
 
 
+/** Résultat du contrôle automatique d'un tableau de service : verdict, volume et motifs (page du guide). */
+@Composable
+fun ControleMotifs(f: JSONObject) {
+    val c = f.optJSONObject("controle") ?: return
+    val v = c.s("verdict"); val ms = c.arr("motifs")
+    val attente = f.s("statut").ifEmpty { "en_attente" } == "en_attente"
+    var open by remember(f.s("enseignantId"), v, attente) { mutableStateOf(v != "conforme" && attente) }
+    val ok = Color(0xFF2E9E5B)
+    val col = when (v) { "conforme" -> ok; "ecart" -> Danger; else -> Warn }
+    val ne = ms.count { it.s("g") == "ecart" }; val nd = ms.count { it.s("g") == "doute" }
+    val vol = c.optDouble("volume", 0.0).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString().replace('.', ',') }
+    Text((if (v == "conforme") "Conforme au guide" else listOfNotNull(if (ne > 0) "$ne écart(s)" else null, if (nd > 0) "$nd point(s) à vérifier" else null).joinToString(" · ")) +
+        " · $vol h / ${c.optInt("requis")} h" + (if (f.optBoolean("auto")) " · validé par l'application" else "") + if (ms.isNotEmpty()) (if (open) "  ▴" else "  ▾") else "",
+        color = col, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 4.dp))
+    if (remember(f.toString(), Store.version.intValue) { ControleTS.perime(f) }) Text("L'emploi du temps a changé depuis ce contrôle : relancez-le.", color = Warn, fontSize = 12.5.sp)
+    if (open) listOf("ecart", "doute", "info").forEach { g -> ms.filter { it.s("g") == g }.forEach { m ->
+        Row(Modifier.padding(bottom = 3.dp)) {
+            Text("●", color = when (g) { "ecart" -> Danger; "doute" -> Warn; else -> InkFaint }, fontSize = 9.sp, modifier = Modifier.padding(top = 4.dp, end = 6.dp))
+            Text(m.s("fr") + if (m.optInt("page") > 0) " (guide p. ${m.optInt("page")})" else "", fontSize = 12.5.sp)
+        }
+    } }
+}
+
 @Composable
 fun TsSection(t: JSONObject) {
     val id = t.s("id")
     var tick by remember { mutableIntStateOf(0) }
     var remarkFor by remember { mutableStateOf(-1) }
     var pickOne by remember { mutableStateOf(false) }
+    var sure by remember { mutableStateOf(false) }
     fun save(m: (JSONObject) -> Unit) { val c = JSONObject((Store.byId("tasks", id) ?: t).toString()); m(c); Store.upsert("tasks", c); tick++ }
     val cur = remember(tick, Store.version.intValue) { Store.byId("tasks", id) ?: t }
     val fs = cur.arr("feuilles")
     val n = { st: String -> fs.count { it.s("statut") == st } }
     val missing = Store.list("enseignants").filter { e -> e.s("etablissementId") == cur.s("etablissementId") && cur.s("etablissementId").isNotEmpty() && fs.none { it.s("enseignantId") == e.s("id") } }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val etabId = ControleTS.etabId(cur)
+    /** Ajoute les enseignant(e)s manquants (si demandé), contrôle tout, puis enregistre. */
+    fun controle(tol: Boolean, ajouter: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val c = JSONObject((Store.byId("tasks", id) ?: t).toString()); c.put("tsTolerance", tol)
+                if (c.s("etablissementId").isEmpty() && etabId.isNotEmpty()) c.put("etablissementId", etabId)
+                val a = c.optJSONArray("feuilles") ?: JSONArray().also { c.put("feuilles", it) }
+                if (ajouter && etabId.isNotEmpty()) { val have = c.arr("feuilles").map { it.s("enseignantId") }.toSet()
+                    Store.list("enseignants").filter { it.s("etablissementId") == etabId && it.s("id") !in have }.sortedBy { norm(it.s("nom")) }.forEach { e ->
+                        a.put(JSONObject().put("enseignantId", e.s("id")).put("nom", e.s("nom")).put("ppr", e.s("ppr")).put("statut", "en_attente").put("observation", "")) } }
+                val (ok, non) = withContext(Dispatchers.Default) { ControleTS.controlerTout(c) }
+                Store.upsert("tasks", c); tick++
+                toast(ctx, if (ok + non == 0) "Aucun(e) enseignant(e) dans cet établissement." else (if (ok > 0) "$ok conforme(s)" else "Aucun conforme") + " · $non à examiner")
+            } catch (x: kotlinx.coroutines.CancellationException) { throw x } catch (x: Throwable) { toast(ctx, "Contrôle impossible : " + (x.message ?: "erreur")) }
+            busy = false
+        }
+    }
     SectionTitle("Feuilles personnelles — tableaux de service (${fs.size})")
     CardBox {
         Text("${n("validee")} validée(s) · ${n("non_validee")} non validée(s) · ${n("en_attente")} en attente", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-        if (cur.s("etablissementId").isEmpty()) Text("Choisissez d'abord l'établissement (Modifier la tâche).", color = Warn, fontSize = 12.5.sp)
-        fs.sortedBy { norm(it.s("nom")) }.forEach { f ->
+        if (etabId.isNotEmpty() || fs.isNotEmpty()) {
+            Button(enabled = !busy, onClick = { controle(cur.optBoolean("tsTolerance"), true) }, modifier = Modifier.padding(top = 6.dp)) { Text(if (busy) "Contrôle en cours…" else "Contrôler et valider automatiquement") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(cur.optBoolean("tsTolerance"), { v -> if (fs.any { it.optJSONObject("controle") != null }) controle(v, false) else save { it.put("tsTolerance", v) } })
+                Text("Au lycée, admettre une séance de 2 h de plus que la formule du guide (une pour les classes de 4 h)", fontSize = 12.5.sp)
+            }
+            Text("Seuls les tableaux entièrement conformes au guide de juillet 2021 sont validés. Les écarts et les doutes restent en attente de votre décision. À vérifier sur le papier : en-tête et signatures, dernière note d'inspection, ordre des composantes (Lecture, Langue, Oral, Écrit).", color = InkFaint, fontSize = 12.sp)
+        }
+        if (etabId.isEmpty()) Text("Choisissez d'abord l'établissement (Modifier la tâche).", color = Warn, fontSize = 12.5.sp)
+        fs.sortedWith(compareBy({ when (it.s("statut").ifEmpty { "en_attente" }) { "en_attente" -> 0; "non_validee" -> 1; else -> 2 } }, { norm(it.s("nom")) })).forEach { f ->
             val idx = fs.indexOf(f)
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
             Text(f.s("nom") + if (f.s("ppr").isNotEmpty()) " · PPR ${f.s("ppr")}" else "", fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ChipRow(TS_STATUTS, f.s("statut").ifEmpty { "en_attente" }, { st -> if (st.isNotEmpty()) save { c -> c.optJSONArray("feuilles")?.optJSONObject(idx)?.put("statut", st) } }, null)
+            ChipRow(TS_STATUTS, f.s("statut").ifEmpty { "en_attente" }, { st -> if (st.isNotEmpty()) save { c -> c.optJSONArray("feuilles")?.let { a -> a.optJSONObject(idx)?.let { a.put(idx, ControleTS.decider(it, st)) } } } }, null)
+            ControleMotifs(f)
             if (f.s("statut") == "non_validee") {
                 var obs by remember(f.s("enseignantId"), tick) { mutableStateOf(f.s("observation")) }
-                OutlinedTextField(obs, { obs = it }, Modifier.fillMaxWidth(), label = { Text("Remarques (motif de la non-validation)") })
+                OutlinedTextField(obs, { obs = it }, Modifier.fillMaxWidth(), label = { Text("الملاحظات — remarques en arabe pour le bordereau") })
+                if (remember(f.s("observation")) { ControleTS.arabe(f.s("observation")).second }) Text("Cette remarque est en français : elle paraîtra telle quelle dans le bordereau arabe.", color = Warn, fontSize = 12.sp)
                 Row {
                     TextButton(onClick = { save { c -> c.optJSONArray("feuilles")?.optJSONObject(idx)?.put("observation", obs) } }) { BtnText("Enregistrer", maxLines = 1, softWrap = false) }
                     TextButton(onClick = { save { c -> c.optJSONArray("feuilles")?.optJSONObject(idx)?.put("observation", obs) }; remarkFor = idx }) { BtnText("+ Remarque usuelle", maxLines = 1, softWrap = false) }
@@ -96,12 +154,13 @@ fun TsSection(t: JSONObject) {
         Row(Modifier.horizontalScrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (missing.isNotEmpty()) OutlinedButton(onClick = { save { c -> val a = c.optJSONArray("feuilles") ?: JSONArray().also { c.put("feuilles", it) }; missing.sortedBy { norm(it.s("nom")) }.forEach { e -> a.put(JSONObject().put("enseignantId", e.s("id")).put("nom", e.s("nom")).put("ppr", e.s("ppr")).put("statut", "en_attente").put("observation", "")) } } }) { BtnText("Ajouter les enseignant(e)s (${missing.size})", maxLines = 1, softWrap = false) }
             OutlinedButton(onClick = { pickOne = true }) { BtnText("+ Enseignant(e)", maxLines = 1, softWrap = false) }
-            if (n("en_attente") > 0) OutlinedButton(onClick = { save { c -> c.optJSONArray("feuilles")?.let { a -> for (j in 0 until a.length()) a.optJSONObject(j)?.let { if (it.s("statut").ifEmpty { "en_attente" } == "en_attente") it.put("statut", "validee") } } } }) { BtnText("Valider celles en attente", maxLines = 1, softWrap = false) }
+            if (n("en_attente") > 0) OutlinedButton(onClick = { val dt = fs.count { it.s("statut").ifEmpty { "en_attente" } == "en_attente" && (it.optJSONObject("controle")?.s("verdict") ?: "conforme") != "conforme" }
+                if (dt > 0 && !sure) { sure = true; toast(ctx, "$dt tableau(x) présentent des écarts ou des doutes. Touchez encore pour les valider quand même.") } else save { c -> c.optJSONArray("feuilles")?.let { a -> for (j in 0 until a.length()) a.optJSONObject(j)?.let { if (it.s("statut").ifEmpty { "en_attente" } == "en_attente") it.put("statut", "validee") } } } }) { BtnText("Valider celles en attente", maxLines = 1, softWrap = false) }
         }
     }
     if (remarkFor >= 0) RemarquesPicker({ remarkFor = -1 }) { r ->
         val i = remarkFor
-        save { c -> c.optJSONArray("feuilles")?.optJSONObject(i)?.let { f -> f.put("observation", listOf(f.s("observation"), r).filter { it.isNotBlank() }.joinToString("\n")) } }
+        save { c -> c.optJSONArray("feuilles")?.optJSONObject(i)?.let { f -> f.put("observation", listOf(f.s("observation"), ControleTS.arabe(r).first).filter { it.isNotBlank() }.joinToString("\n")) } }
         remarkFor = -1
     }
     if (pickOne) MultiTeacherPicker(emptySet(), cur.s("etablissementId"), { pickOne = false }) { picked ->
