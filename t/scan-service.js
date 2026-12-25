@@ -291,7 +291,7 @@ var ScanTS = (function(){
   }
   /* un morceau de texte → classe la plus vraisemblable ; connues = {forme compacte: {classe, poids}} */
   function decoder(t, connues, cycle){
-    var g3 = graphie.on ? trois(t) : null; if(g3){ var na = /[1-3]/.test(g3[1]) ? g3[1] : '1', nb3 = /[1-9]/.test(g3[2]) ? g3[2] : '1', sf = 0.6; if(graphie.un && /[47]/.test(nb3)){ nb3 = '1'; sf = 0.35; } return {classe:na+'AC'+nb3, c:0.2, marge:sf}; }
+    var g3 = graphie.on ? trois(t) : null; if(g3){ var na = /[1-3]/.test(g3[1]) ? g3[1] : '1', nb3 = /[1-9]/.test(g3[2]) ? g3[2] : '1', sf = 0.6; if(graphie.un && /[47]/.test(nb3)){ nb3 = '1'; sf = 0.35; } return {classe:na+'AC'+nb3, c:sf===0.6 && /[1-3]/.test(g3[1]) && /[1-35689]/.test(g3[2]) ? 0 : 0.2, marge:sf}; }
     if(/[\u0621-\u064a]/.test(t)){ var q = classe(t); return q==='Soutien' || /^(TC|[12]BAC|\dAC)/.test(q) ? {classe:q, c:0.4, marge:/\d$/.test(q)||q==='Soutien' ? 0.5 : 0} : null; }
     t = str(t).replace(/\b(?:la\s+)?(?:lecture|langue|exp\.?|expression|orale?|[ée]crite?|communication|commum?\.?|productions?|lexique)\b.*$/i,' ');
     var u = compact(t).replace(/^[E8Z]EMEA/,'2EMEA').replace(/^E([MN]E)A/,'2EMEA'), nm = /^\s*([123ILJ])\s*[\/1I]\s*([1-9])\s*$/.exec(haut(t)); if(nm) return {classe:(/\d/.test(nm[1]) ? nm[1] : '1')+'AC'+nm[2], c:0.2, marge:/\d/.test(nm[1]) ? 0.6 : 0.2};
