@@ -43,7 +43,7 @@ namespace InspectionApp.Services.Carnet
             }
         }
 
-        public sealed class Page { public byte[] Jpeg; public string Source; public JsonArray Mots = new(); public JsonObject Zones; public bool Grille; public JsonObject Fiche; public byte[] Extrait; }
+        public sealed class Page { public byte[] Jpeg; public string Source; public JsonArray Mots = new(); public JsonObject Zones; public bool Grille; public JsonObject Fiche; public byte[] Extrait; public string Erreur; public bool Sens; }
 
         // ── Images ──
         private static byte[] Encode(SKBitmap b, int q = 88) { using var i = SKImage.FromBitmap(b); using var d = i.Encode(SKEncodedImageFormat.Jpeg, q); return d.ToArray(); }
@@ -122,26 +122,46 @@ namespace InspectionApp.Services.Carnet
             }
             return o;
         }
-        /// <summary>Repère la grille en essayant les quatre sens ; la page est remise à l'endroit.</summary>
+        private static readonly System.Text.RegularExpressions.Regex Heures = new(@"\d{1,2}\s*(?:[:hH.]\s*\d{2})?\s*[-–—]\s*\d{1,2}");
+        /// <summary>
+        /// Repère la grille par ses traits et la redresse. Le sens (à l'endroit ou à l'envers) est donné par la bande des
+        /// horaires, lue par Tesseract. Les mots de la page servent à reconnaître l'enseignant(e).
+        /// </summary>
         public static void Lire(Page p, string cycle, CancellationToken ct)
         {
-            using var b = SKBitmap.Decode(p.Jpeg); int bestN = -1; JsonArray best = new();
-            foreach (var deg in new[] { 0, 180, 90, 270 })
+            using var b = SKBitmap.Decode(p.Jpeg); if (b == null) return;
+            foreach (var deg in new[] { 0, 90 })
             {
-                ct.ThrowIfCancellationRequested(); using var t = Tourner(b, deg); var j = Encode(t, 92); JsonArray m;
-                try { m = Mots(j); } catch { break; }   // moteur OCR absent : lecture par IA ou saisie
-                var z = Call(new JsonObject { ["op"] = "zones", ["mots"] = m.DeepClone() });
-                if (z["grille"] is JsonArray q) { p.Jpeg = j; p.Mots = m; p.Zones = z; using var c = Recadrer(t, q, 1300); p.Extrait = c == null ? null : Encode(c, 92); Relire(p, null, cycle); return; }
-                if (m.Count > bestN) { bestN = m.Count; best = m; }
+                ct.ThrowIfCancellationRequested(); using var t = Tourner(b, deg); var q = ScanGrille.Trouver(t); if (q == null) continue;
+                var c = q.Select(o => (JsonNode)new JsonArray((double)o.X, (double)o.Y)).ToArray(); using var g = Recadrer(t, new JsonArray(c), 1300); if (g == null) continue;
+                using var r = Tourner(g, 180); int n0 = Bande(g), n1 = n0 >= 4 ? 0 : Bande(r); bool envers = n1 > n0;
+                p.Extrait = Encode(envers ? r : g, 92); p.Jpeg = Tourner(Encode(t, 92), envers ? 180 : 0); p.Grille = true; p.Sens = Math.Max(n0, n1) >= 3;
+                break;
             }
-            p.Mots = best;
+            ct.ThrowIfCancellationRequested();
+            if (p.Grille) { try { p.Mots = Mots(p.Jpeg); } catch (Exception ex) { p.Erreur = ex.GetBaseException().Message; } return; }
+            foreach (var deg in new[] { 0, 180, 90, 270 })   // page d'identité : le sens où le plus de mots connus apparaissent
+            {
+                ct.ThrowIfCancellationRequested(); var j = Tourner(p.Jpeg, deg); JsonArray m; try { m = Mots(j); } catch (Exception ex) { p.Erreur = ex.GetBaseException().Message; return; }
+                if (m.Any(x => System.Text.RegularExpressions.Regex.IsMatch(x["t"]![0]!.ToString(), "Nom et|Pr[ée]nom|majuscule|المؤسسة|الاسم|تاريخ|رقم"))) { p.Jpeg = j; p.Mots = m; return; }
+            }
         }
-        public static void Relire(Page p, string tableau, string cycle)
+        /// <summary>Nombre d'horaires (« 08:00-09:00 ») lus dans la première ligne de la grille.</summary>
+        private static int Bande(SKBitmap g)
         {
-            var o = new JsonObject { ["cycle"] = cycle }; if (tableau != null) o["tableau"] = tableau;
-            var r = Call(new JsonObject { ["op"] = "mots", ["mots"] = p.Mots.DeepClone(), ["opts"] = o }); p.Grille = (bool?)r["grille"] ?? false; p.Fiche = r["fiche"]?.DeepClone() as JsonObject;
+            try
+            {
+                int h = Math.Max(20, g.Height / 6); using var c = Transforme(g, g.Width * 2, h * 2, SKMatrix.CreateScale(2, 2)); using var e = new TesseractEngine(Tessdata, "fra", EngineMode.LstmOnly); using var img = Pix.LoadFromMemory(Encode(c, 95));
+                int n = 0; foreach (var m in new[] { PageSegMode.SparseText, PageSegMode.SingleBlock }) { using var p = e.Process(img, m); n = Math.Max(n, Heures.Matches(p.GetText() ?? "").Count); } return n;
+            }
+            catch { return 0; }
         }
-
+        /// <summary>Grille lue en tableau (GLM-OCR) → séances. Une seule lecture : tout reste à vérifier.</summary>
+        public static bool Tableau(Page p, string tableau, string cycle)
+        {
+            var f = Call(new JsonObject { ["op"] = "tableaux", ["grille"] = tableau, ["recap"] = "", ["opts"] = new JsonObject { ["cycle"] = cycle } })["fiche"]?.DeepClone() as JsonObject; var h = f?["horaire"] as JsonArray;
+            if (h == null || h.Count == 0) return false; foreach (var l in h.OfType<JsonObject>()) l["sur"] = false; p.Fiche = f; return true;
+        }
         // ── LeStudio IA (GLM-OCR) ──
         public static async Task<bool> StudioAsync()
         {
@@ -168,7 +188,7 @@ namespace InspectionApp.Services.Carnet
             var ai = App.ServiceProvider?.GetService<IAiReportService>(); var prompt = Call(new JsonObject { ["op"] = "prompt" })["prompt"]!.ToString();
             for (int tour = 0; ; tour++)
             {
-                var r = await ai.RecognizeDocumentTextAsync(p.Jpeg, "image/jpeg", ct, prompt); if (!r.Success) throw new InvalidOperationException(r.ErrorMessage);
+                var r = await ai.RecognizeDocumentTextAsync(p.Jpeg, "image/jpeg", ct, prompt); if (!r.Success) throw new InvalidOperationException(r.Error);
                 var f = (Call(new JsonObject { ["op"] = "lire", ["texte"] = r.Text, ["opts"] = new JsonObject { ["cycle"] = cycle } })["fiches"] as JsonArray)?.FirstOrDefault()?.DeepClone() as JsonObject;
                 var rot = (int?)f?["rotation"] ?? 0; if (rot != 0 && tour == 0) { p.Jpeg = Tourner(p.Jpeg, rot); continue; }
                 if ((f?["horaire"] as JsonArray)?.Count is null or 0) throw new InvalidOperationException("Gemini n'a pas trouvé d'emploi du temps sur cette page.");

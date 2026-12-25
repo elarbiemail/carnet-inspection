@@ -78,7 +78,7 @@ namespace InspectionApp.Views
                 for (int i = 0; i < neuves.Count; i++)
                 {
                     var p = neuves[i]; _etat.Text = $"Page {i + 1} sur {neuves.Count} : redressement et lecture…"; await Task.Run(() => ScanTS.Lire(p, _cycle, ct), ct);
-                    if (p.Grille && studio && p.Extrait != null) { _etat.Text = $"Page {i + 1} sur {neuves.Count} : seconde lecture de la grille…"; var t = await ScanTS.TableauAsync(p.Extrait, ct); if (t != null) await Task.Run(() => ScanTS.Relire(p, t, _cycle)); }
+                    if (p.Grille && studio && p.Extrait != null) { _etat.Text = $"Page {i + 1} sur {neuves.Count} : lecture de la grille…"; await LireGrilleAsync(p, ct); }
                     var q = await Task.Run(() => ScanTS.Qui(p, ens)); infos.Add((p.Grille, q.Id, q.Sur));
                 }
                 var a = new JsonArray(neuves.Select((p, i) => (JsonNode)new JsonObject { ["grille"] = infos[i].G, ["id"] = infos[i].Id, ["sur"] = infos[i].Sur, ["source"] = p.Source }).ToArray());
@@ -86,8 +86,8 @@ namespace InspectionApp.Views
                 {
                     var p = neuves[(int)d["page"]]; var lu = _ens.FirstOrDefault(t => t.Id.ToString() == S(d, "id")); var x = new Dossier { Page = p, Ens = _seul ?? lu, Sur = _seul != null || (bool)d["sur"] }; Remplir(x, p.Fiche);
                     if (_seul != null && lu != null && lu.Id != _seul.Id && (bool)d["sur"]) x.Alertes.Insert(0, $"Cette feuille semble être celle de {lu.FullName}.");
-                    if (x.Lignes.Count == 0 && ScanTS.GeminiPret) { _etat.Text = "Grille non repérée hors ligne : lecture par Gemini…"; try { Remplir(x, await ScanTS.GeminiAsync(p, _cycle, ct)); } catch (OperationCanceledException) { throw; } catch (Exception ex) { x.Alertes.Add(ex.Message); } }
-                    if (x.Lignes.Count == 0) x.Alertes.Add("Grille non reconnue sur cette page : saisissez les séances en regardant l'image.");
+                    if (x.Lignes.Count == 0 && ScanTS.GeminiPret) { _etat.Text = "Lecture par Gemini…"; try { Remplir(x, await ScanTS.GeminiAsync(p, _cycle, ct)); } catch (OperationCanceledException) { throw; } catch (Exception ex) { x.Alertes.Add(ex.Message); } }
+                    if (x.Lignes.Count == 0) x.Alertes.Add(studio || ScanTS.GeminiPret ? "Emploi du temps non lu sur cette page : saisissez les séances en regardant l'image." : "Pour lire l'écriture, ouvrez LeStudio IA sur cette machine ou ajoutez une clé Gemini (Paramètres ▸ Assistant IA). Vous pouvez aussi saisir les séances en regardant l'image.");
                     _dossiers.Add(x);
                 }
                 fin += $"{_dossiers.Count} tableau(x) à relire."; if (_sel < 0 && _dossiers.Count > 0) _sel = 0;
@@ -95,6 +95,12 @@ namespace InspectionApp.Views
             catch (OperationCanceledException) { fin = "Lecture arrêtée."; }
             catch (Exception ex) { fin = "Lecture impossible : " + ex.Message; }
             Occupe(false); _etat.Text = fin; Liste(); Afficher();
+        }
+        /// <summary>Lecture de la grille par LeStudio IA ; si le sens de la page est incertain, l'autre sens est essayé.</summary>
+        private async Task LireGrilleAsync(ScanTS.Page p, CancellationToken ct)
+        {
+            var t = await ScanTS.TableauAsync(p.Extrait, ct); if (t != null && await Task.Run(() => ScanTS.Tableau(p, t, _cycle))) return; if (p.Sens) return;
+            var r = ScanTS.Tourner(p.Extrait, 180); t = await ScanTS.TableauAsync(r, ct); if (t != null && await Task.Run(() => ScanTS.Tableau(p, t, _cycle))) { p.Extrait = r; p.Jpeg = ScanTS.Tourner(p.Jpeg, 180); } else p.Grille = false;
         }
         private void Occupe(bool v) { _barre.IsVisible = v; _arreter.IsVisible = v; foreach (var b in _actions.Children.OfType<Button>().Where(b => b != _arreter)) b.IsEnabled = !v; _form.IsEnabled = !v; }
         private static void Remplir(Dossier d, JsonObject f)
@@ -138,16 +144,16 @@ namespace InspectionApp.Views
             var jours = new[] { "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi" };
             foreach (var l in d.Lignes.ToList())
             {
-                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,120,70,70,*,Auto"), ColumnSpacing = 6 }; var ck = new CheckBox { IsChecked = (bool?)l["sur"] != false, MinWidth = 0 }; ToolTip.SetTip(ck, "Séance vérifiée"); ck.IsCheckedChanged += (_, _) => l["sur"] = ck.IsChecked == true;
+                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,120,70,70,*,Auto") }; var ck = new CheckBox { IsChecked = (bool?)l["sur"] != false, MinWidth = 0 }; ToolTip.SetTip(ck, "Séance vérifiée"); ck.IsCheckedChanged += (_, _) => l["sur"] = ck.IsChecked == true;
                 var j = new ComboBox { ItemsSource = jours, SelectedItem = S(l, "jour"), HorizontalAlignment = HorizontalAlignment.Stretch }; j.SelectionChanged += (_, _) => l["jour"] = j.SelectedItem?.ToString();
                 TextBox Z(string k) { var b = new TextBox { Text = S(l, k), Watermark = k == "classe" ? "Classe" : "08:00" }; b.TextChanged += (_, _) => l[k] = b.Text ?? ""; return b; }
                 if ((bool?)l["sur"] == false) g.Background = new SolidColorBrush(Color.FromArgb(38, 255, 150, 0));
-                var x = Bouton("✕", () => { d.Lignes.Remove(l); Afficher(); }); Control[] cs = { ck, j, Z("debut"), Z("fin"), Z("classe"), x }; for (int i = 0; i < cs.Length; i++) { Grid.SetColumn(cs[i], i); g.Children.Add(cs[i]); } _form.Children.Add(g);
+                var x = Bouton("✕", () => { d.Lignes.Remove(l); Afficher(); }); Control[] cs = { ck, j, Z("debut"), Z("fin"), Z("classe"), x }; for (int i = 0; i < cs.Length; i++) { cs[i].Margin = new Thickness(0, 0, 6, 0); Grid.SetColumn(cs[i], i); g.Children.Add(cs[i]); } _form.Children.Add(g);
             }
             var bas = new WrapPanel(); void B(Button b) { b.Margin = new Thickness(0, 0, 8, 8); bas.Children.Add(b); }
             B(Bouton("+ Ajouter une séance", () => { var z = d.Lignes.LastOrDefault(); d.Lignes.Add(new JsonObject { ["jour"] = z == null ? "Lundi" : S(z, "jour"), ["debut"] = z == null ? "08:00" : S(z, "fin"), ["fin"] = "", ["classe"] = "", ["salle"] = "", ["sur"] = true }); Afficher(); }));
-            if (d.Page != null) B(Bouton("Tourner et relire", async () => { d.Page.Jpeg = ScanTS.Tourner(d.Page.Jpeg, 90); d.Page.Extrait = null; Occupe(true); _cts = new CancellationTokenSource(); try { await Task.Run(() => ScanTS.Lire(d.Page, _cycle, _cts.Token)); if (d.Page.Fiche != null) Remplir(d, d.Page.Fiche); } catch (Exception ex) { _etat.Text = ex.Message; } Occupe(false); Afficher(); }));
-            if (d.Page != null && ScanTS.GeminiPret) B(Bouton("Relire avec Gemini", async () => { Occupe(true); _cts = new CancellationTokenSource(); _etat.Text = "Relecture avec Gemini…"; try { Remplir(d, ScanTS.Fusion(await ScanTS.GeminiAsync(d.Page, _cycle, _cts.Token), d.Fiche)); _etat.Text = "Les deux lectures ont été comparées."; } catch (Exception ex) { _etat.Text = ex.Message; } Occupe(false); Afficher(); }));
+            if (d.Page != null) B(Bouton("Tourner et relire", async () => { d.Page.Jpeg = ScanTS.Tourner(d.Page.Jpeg, 90); d.Page.Extrait = null; Occupe(true); _cts = new CancellationTokenSource(); try { d.Page.Grille = false; d.Page.Fiche = null; await Task.Run(() => ScanTS.Lire(d.Page, _cycle, _cts.Token)); if (d.Page.Extrait != null && await ScanTS.StudioAsync()) await LireGrilleAsync(d.Page, _cts.Token); if (d.Page.Fiche != null) Remplir(d, d.Page.Fiche); } catch (Exception ex) { _etat.Text = ex.Message; } Occupe(false); Afficher(); }));
+            if (d.Page != null && ScanTS.GeminiPret) B(Bouton("Relire avec Gemini", async () => { Occupe(true); _cts = new CancellationTokenSource(); _etat.Text = "Relecture avec Gemini…"; try { Remplir(d, ScanTS.Fusion(await ScanTS.GeminiAsync(d.Page, _cycle, _cts.Token), (d.Fiche?["horaire"] as JsonArray)?.Count > 0 ? d.Fiche : null)); _etat.Text = "Les deux lectures ont été comparées."; } catch (Exception ex) { _etat.Text = ex.Message; } Occupe(false); Afficher(); }));
             B(Bouton("Copier le JSON", async () => { await Clipboard!.SetTextAsync(new JsonObject { ["nom"] = d.Ens?.FullName, ["ppr"] = d.Ens == null ? "" : ScanTS.Ppr(d.Ens), ["recap"] = d.Fiche?["recap"]?.DeepClone(), ["totalHeures"] = d.Fiche?["total"]?.DeepClone(), ["horaire"] = new JsonArray(d.Lignes.Select(l => l.DeepClone()).ToArray()) }.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })); _etat.Text = "JSON copié."; }));
             var sv = Bouton(d.Ok ? "Enregistrer de nouveau" : (d.Ens?.EmploiDuTemps?.Count ?? 0) > 0 ? "Remplacer l'emploi du temps actuel et contrôler" : "Enregistrer et contrôler", async () =>
             {
