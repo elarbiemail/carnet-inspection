@@ -7,7 +7,7 @@ var ControleTS = (function(){
   var JOURS = ['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche'];
   var JFR = ['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche'];
   var JAR = ['الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد'];
-  var VERSION = 2;
+  var VERSION = 3;
 
   function plain(s){
     s = String(s===null||s===undefined ? '' : s);
@@ -67,13 +67,15 @@ var ControleTS = (function(){
       var j = -1, n = plain(h && h.jour).toLowerCase().replace(/[^a-z]/g,''), a = minutes(h && h.debut), b = minutes(h && h.fin);
       for(var i=0;i<7;i++) if(JOURS[i]===n) j = i;
       if(j<0 || a<0 || b<=a){ bad++; return; }
-      out.push({j:j, a:a, b:b, c:trim(h.classe), k:plain(h.classe).toUpperCase().replace(/[^A-Z0-9\u0600-\u06FF]+/g,'')});
+      /* « 1BAC SH1 (à vérifier) » : même classe que « 1BAC SH1 », avec une lecture à confirmer */
+      var c0 = trim(h.classe), c = trim(c0.replace(/\s*\(?\s*[àa]\s+v[ée]rifier\s*\)?/ig,'')), v = c!==c0;
+      out.push({j:j, a:a, b:b, c:c, v:v, k:plain(c).toUpperCase().replace(/[^A-Z0-9\u0600-\u06FF]+/g,'')});
     });
     out.sort(function(x,y){ return x.j-y.j || x.a-y.a; });
     out.bad = bad; return out;
   }
   function signature(horaire){
-    var s = slots(horaire).map(function(x){ return x.j+'-'+x.a+'-'+x.b+'-'+x.k; }).join('|'), h = 5381;
+    var s = slots(horaire).map(function(x){ return x.j+'-'+x.a+'-'+x.b+'-'+x.k+(x.v ? '?' : ''); }).join('|'), h = 5381;
     for(var i=0;i<s.length;i++) h = ((h*33) ^ s.charCodeAt(i)) >>> 0;
     return VERSION+':'+h.toString(36);
   }
@@ -104,13 +106,14 @@ var ControleTS = (function(){
 
     /* classes */
     var K = {}, ordre = [];
-    S.forEach(function(x){ if(!K[x.k]){ K[x.k] = {info:parseClasse(x.c), s:[], min:0}; ordre.push(x.k); } K[x.k].s.push(x); K[x.k].min += x.b-x.a; });
+    S.forEach(function(x){ if(!K[x.k]){ K[x.k] = {info:parseClasse(x.c), s:[], min:0}; ordre.push(x.k); } K[x.k].s.push(x); K[x.k].min += x.b-x.a; if(x.v) K[x.k].v = (K[x.k].v||[]).concat([x]); });
     var classes = ordre.map(function(k){ return K[k]; }), ens = classes.filter(function(c){ return c.info.niveau!=='soutien'; });
     classes.forEach(function(c){ if(c.info.niveau==='soutien') sout += c.min; });
     ens.forEach(function(c){
       if(!c.info.nom) add('doute','classe_vide',10,'Séance(s) sans nom de classe ('+hrs(c.min)+' h).','عدم التنصيص على القسم في '+heuresAr(c.min)+' من جدول الحصص.');
       else if(!c.info.niveau) add('doute','classe_inconnue',10,'Classe « '+c.info.nom+' » : niveau non reconnu.','رمز القسم «'+c.info.nom+'» غير واضح؛ المرجو اعتماد الرموز الموحدة للمستويات والشعب.');
       else if(!c.info.sur) add('doute','classe_verifier',10,'Classe « '+c.info.nom+' » : nom à vérifier.');
+      if(c.info.nom && c.v) add('doute','seance_verifier',10,'Classe « '+c.info.nom+' » : lecture à confirmer pour '+c.v.map(function(x){ return JFR[x.j]+' '+hm(x.a)+'-'+hm(x.b); }).join(', ')+'.');
     });
 
     /* cycle et volume réglementaire */

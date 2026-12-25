@@ -3,7 +3,7 @@
    (créneaux d'emploi du temps), la recoupe avec le récapitulatif de la fiche et signale ce qui reste à vérifier.
    Rien n'est enregistré ici : l'inspecteur relit et confirme. JavaScript ES5, sans dépendance. */
 var ScanTS = (function(){
-  var VERSION = 2;
+  var VERSION = 3;
   var JOURS = ['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi'];
   var A_VERIFIER = ' (à vérifier)';
   var PROMPT = [
@@ -14,7 +14,7 @@ var ScanTS = (function(){
     "- nom (lettres latines), nomAr (arabe), ppr (رقم التأجير, chiffres), etablissement (المؤسسة), matiere (المادة).",
     "- recap : tableau « موجز / مجمل جدول الحصص » : chaque classe (القسم) et son nombre d'heures (عدد الساعات) ; totalHeures : total des heures effectuées (المنجزة).",
     "- colonnes : les horaires écrits en tête des colonnes du tableau « جدول الحصص », recopiés de GAUCHE à DROITE tels qu'ils apparaissent. Ce tableau est le plus souvent orienté de droite à gauche : la première heure est alors à DROITE, à côté de la colonne des jours.",
-    "- horaire : un objet par case occupée de ce tableau (une ligne par jour : الاثنين Lundi, الثلاثاء Mardi, الأربعاء Mercredi, الخميس Jeudi, الجمعة Vendredi, السبت Samedi). Lis l'heure dans l'en-tête de la colonne, au-dessus de la case. Une classe écrite à cheval sur deux colonnes occupe les deux heures : donne deux objets. Le petit code sous la classe (S12, ق4…) est la salle. « دعم » = Soutien.",
+    "- horaire : un objet par case occupée de ce tableau (une ligne par jour : الاثنين Lundi, الثلاثاء Mardi, الأربعاء Mercredi, الخميس Jeudi, الجمعة Vendredi, السبت Samedi). Lis l'heure dans l'en-tête de la colonne, au-dessus de la case. Si des heures sont ajoutées à la main au-dessus de l'en-tête imprimé (par exemple 8:00, 12:00, 14:00, 18:00 au-dessus d'une grille 8:30-12:30 / 14:30-18:30), ce sont elles qui valent : décale toutes les heures en conséquence. Une classe écrite à cheval sur deux colonnes occupe les deux heures : donne deux objets. Le petit code sous la classe (S12, ق4…) est la salle. « دعم » = Soutien.",
     "- Recopie les classes telles qu'elles sont écrites (TC SF4, 1BAC LSH2, 3AC5, 2/3…). « sur » = false si la case est difficile à lire. Une case vide, barrée ou hachurée n'apparaît pas. N'invente rien : laisse vide ce qui est absent."
   ].join('\n');
 
@@ -331,6 +331,15 @@ var ScanTS = (function(){
     return {jx:jx, bas:bas, haut:function(x){ return L[0]+pente*x; }, retour:function(x, y){ var h = y0+pente*x; if(!bas) return y+pente*x; var b = bas[0]+bas[1]*x; return h+(y-y0)/(bas[0]+bas[1]*0.8-y0-pente*0.8)*(b-h); }, C:C, pas:pas, ligne:function(j){ return f[0]+f[1]*j; }, dj:f[1], dy:dy, y0:y0, modele:choix.M};
   }
 
+  /* Heures ajoutées à la main au-dessus de l'en-tête imprimé (8:00 … 12:00 14:00 … 18:00) : elles remplacent celles de la grille. */
+  function decalage(mots, G){
+    var r = ((G.C[0].a%60)+60)%60, vues = {0:{}, 30:{}}, n = {0:0, 30:0};
+    if(!G.C.every(function(c){ return c.a%60===r; }) || (r!==0 && r!==30)) return 0;
+    mots.forEach(function(m){ var y = m.y+m.h/2, h = G.haut(m.x+m.w/2); if(y>h-0.004 || y<h-0.045) return; var t = chiffres(m.t[0]); if(!/^[\d\s:.,;\/hoO°]{3,13}$/.test(t)) return;
+      var re = /(\d{1,2})\s*[:.,;\/h]\s*([03])[0oO°]/g, x; while((x = re.exec(t))){ var a = +x[1], q = x[2]==='3' ? 30 : 0; if((a===8 || a===12 || a===14 || a===18) && !vues[q][a]){ vues[q][a] = 1; n[q]++; } } });
+    return r===30 && n[0]>=2 && n[0]>n[30] ? -30 : r===0 && n[30]>=2 && n[30]>n[0] ? 30 : 0;
+  }
+
   function depuisMots(mots, opts){
     opts = opts || {}; mots = mots.filter(function(m){ return m && m.t && m.t.length; });
     var G = grille(mots), o = {horaire:[], recap:[]}, i;
@@ -374,7 +383,9 @@ var ScanTS = (function(){
     S = lireCases();
     var cnt = {}; S.forEach(function(x){ cnt[x.classe] = (cnt[x.classe]||0)+1; });
     S.forEach(function(x){ o.horaire.push({jour:JOURS[x.j], debut:hhmm(x.a), fin:hhmm(x.a+60), classe:x.classe==='?' ? 'Classe ?' : x.classe, sur:x.classe!=='?' && x.part>0.6 && (opts.tableau ? x.deux || (x.tb && x.net>=2) : x.net>=2) && (x.classe==='Soutien' || (/\d$/.test(x.classe) && cnt[x.classe]>=2))}); });
+    var dec = decalage(mots, G); if(dec) o.horaire.forEach(function(x){ x.debut = hhmm(heure(x.debut)+dec); x.fin = hhmm(heure(x.fin)+dec); });
     var f = fiche(o, opts); f.source = 'hors ligne';
+    if(dec) f.alertes.push('Heures corrigées à la main au-dessus de la grille : les séances sont comptées à partir de '+(dec<0 ? '8 h et 14 h' : '8 h 30 et 14 h 30')+'.');
     return {fiche:f, grille:true, colonnes:G.C.map(function(c){ return c.a; })};
   }
 
@@ -385,7 +396,7 @@ var ScanTS = (function(){
     function b(v){ return Math.max(0, Math.min(1, v)); }
     if(G){ var n = G.C.length, rtl = G.jx>G.C[n-1].x, xg = b(rtl ? G.C[0].g-0.02 : G.jx-0.07), xd = b(rtl ? G.jx+0.07 : G.C[n-1].d+0.02), h = G.y0-0.017, f = G.ligne(5)+G.dj*0.62;
       r.grille = [[xg,b(G.retour(xg,h))],[xd,b(G.retour(xd,h))],[xd,b(G.retour(xd,f))],[xg,b(G.retour(xg,f))]];
-      r.colonnes = G.C.map(function(c){ return c.a; }); r.droiteAGauche = rtl; }
+      r.colonnes = G.C.map(function(c){ return c.a; }); r.droiteAGauche = rtl; r.decalage = decalage(mots, G); }
     /* récapitulatif : entre « القسم » et « عدد الساعات المنجزة » */
     var A = null, T = null, lim = G ? G.y0-0.08 : 0.6;
     mots.forEach(function(m){ var t = arabe(m.t[0]), y = m.y+m.h/2; if(y>lim) return; if(/^ال[قغف]سم$/.test(t) && (!A || y<A.y)) A = {x:m.x+m.w, y:m.y, h:m.h}; if(/المنجزه|التلاميد|التلاميذ|الاضافيه/.test(t) && (!T || y>T.y)) T = {y:m.y+m.h}; });
