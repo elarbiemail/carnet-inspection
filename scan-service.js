@@ -67,7 +67,7 @@ var ScanTS = (function(){
   function vide(s){ return !/[A-Za-z0-9\u0621-\u064a\u0660-\u0669]/.test(str(s)) || /^(vide|libre|x|null|none|n\/?a|0)$/i.test(trim(s)); }
   function classe(s0, cycle){
     var s = trim(chiffres(s0)), a = arabe(s);
-    if(/دعم|مواكبه/.test(a) || /soutien|remediation|accompagn|tarl/.test(plain(s))) return 'Soutien';
+    if(/دعم|داعم|مواكبه|انشط/.test(a) || /soutien|remediation|accompagn|tarl/.test(plain(s))) return 'Soutien';
     if(/[\u0621-\u064a]/.test(s)){
       var n = (/(\d+)\s*$/.exec(a)||[])[1] || '';
       if(/جذع|ج\s*م/.test(a)) s = 'TC '+(/ادب|اداب/.test(a) ? 'L' : /علم|ع/.test(a) ? 'S' : '')+(/خ|فرنس|دولي/.test(a) ? 'F' : '')+n;
@@ -150,6 +150,7 @@ var ScanTS = (function(){
       U.forEach(function(x){ if(x.classe!=='Soutien' && !vus[cle(x.classe)]){ x.sur = false; if(!vus['!'+cle(x.classe)]){ vus['!'+cle(x.classe)] = 1; f.alertes.push(x.classe+' : classe absente du récapitulatif.'); } } });
     }
     if(U.length && f.total && Math.abs(f.total-vol)>0.01 && Math.abs(f.total-cours)>0.01) f.alertes.push('Total lu : '+H(vol)+' ; total inscrit sur la fiche : '+H(f.total)+'.');
+    if(o._note) f.alertes.push(o._note);
     if(L.rejets) f.alertes.push(L.rejets+' case(s) au jour ou à l\'heure illisible(s) : à ajouter à la main.');
     if(o._coupe) f.alertes.push('Réponse du moteur incomplète : vérifiez les derniers jours.');
     /* heures consécutives de la même classe : une seule séance */
@@ -214,7 +215,7 @@ var ScanTS = (function(){
   /* ==== Lecture hors ligne : mots reconnus avec leur position → grille ====
      mots = [{t:[candidats], x, y, w, h}] en fractions de la page (origine en haut à gauche). */
   var LOOK = {'А':'A','В':'B','С':'C','Е':'E','Н':'H','К':'K','М':'M','О':'O','Р':'P','Т':'T','У':'Y','Х':'X','З':'3','Ѕ':'S','І':'I','Ł':'L','Λ':'A','Σ':'E','Г':'F','Б':'6','Ф':'F','И':'N','П':'N','Л':'A','Ч':'4','Э':'3','Е́':'E','Ʌ':'A','€':'E','$':'S','§':'S','£':'E','|':'1','!':'1','(':'C','¢':'C','©':'C'};
-  var GR = ['A14IJL/','Z27','B8R63','CGEL6','S58$3','FETPR','Y4V79','O0DQU','HNMKUW','3SZE85','G96','TYFI1','49A','PDF','VUY','1T7','5S6'];
+  var GR = ['2QE9RO&','A14IJL/','Z27','B8R63','CGEL6','S58$3','FETPR','Y4V79','O0DQU','HNMKUW','3SZE85','G96','TYFI1','49A','PDF','VUY','1T7','5S6'];
   var PAIRE = {}; GR.forEach(function(g){ for(var i=0;i<g.length;i++) for(var j=0;j<g.length;j++) PAIRE[g.charAt(i)+g.charAt(j)] = 1; });
   function haut(t){ t = str(t).toUpperCase(); var o = '', from = 'ÀÂÄÁÃĄÉÈÊËĘĖÍÌÎÏÓÒÔÖÕÚÙÛÜÇĆČÑŃŚŞŠȘŤŢȚŻŹŽÝŘĞ', to = 'AAAAAAEEEEEEIIIIOOOOOUUUUCCCNNSSSSTTTZZZYRG';
     for(var i=0;i<t.length;i++){ var c = t.charAt(i), k = from.indexOf(c); if(/[\u0300-\u036f]/.test(c)) continue; o += k>=0 ? to.charAt(k) : (LOOK[c]||c); } return o; }
@@ -222,6 +223,12 @@ var ScanTS = (function(){
     var p = [], i, j; for(j=0;j<=b.length;j++) p[j] = j*0.75;
     for(i=1;i<=a.length;i++){ var d = p[0]; p[0] = i*0.75; for(j=1;j<=b.length;j++){ var t = p[j], x = a.charAt(i-1), y = b.charAt(j-1); p[j] = Math.min(p[j]+0.75, p[j-1]+0.75, d+(x===y ? 0 : PAIRE[x+y] ? 0.4 : 1)); d = t; } }
     return p[b.length];
+  }
+  function coutDebut(u, k){      /* k au début de u ; ce qui suit (salle, composante) coûte peu */
+    var p = [], i, j, best = 99; for(j=0;j<=k.length;j++) p[j] = j*0.75;
+    for(i=1;i<=u.length && i<=k.length+3;i++){ var d = p[0]; p[0] = i*0.75; for(j=1;j<=k.length;j++){ var t = p[j], x = u.charAt(i-1), y = k.charAt(j-1); p[j] = Math.min(p[j]+0.75, p[j-1]+0.75, d+(x===y ? 0 : i===1 && j===1 && y==='2' && 'QE9RO&PXFSZKC'.indexOf(x)>=0 ? 0.25 : PAIRE[x+y] ? 0.4 : 1)); d = t; }
+      var reste = u.length-i; best = Math.min(best, p[k.length]+(reste ? 0.15+Math.min(0.6, reste*0.1) : 0)); }
+    return best;
   }
   var GRAMMAIRE = null;
   function grammaire(){
@@ -235,7 +242,7 @@ var ScanTS = (function(){
   var DEBUT = /SOUTIEN|SOUT[A-Z]*|S[OE]NT[A-Z]*|SOU[A-Z]{2,}|S0UT[A-Z]*|T\s?[CGLES]\s?(?=[LS5$8]|\d|T|\s|$)|[123IAZLS4]?\s?[B8R]\s?[AB4]\s?[CGLES](?=\s?[A-Z0-9])|[1-3ZIL]\s?(?:E|È)?M?E?\s?A\s?(?:PI|S)?C|[1-3]\s?(?:EM|ER|ÉM|EME|ME)\s?[A-Z\/]|[1-3]\s?\/\s?\d/g;
   function morceaux(t){
     var ar = /[\u0621-\u064a]/.test(t);
-    if(ar){ var a = arabe(chiffres(t)); if(/دعم/.test(a)) { var r = a.replace(/دعم/g,' ').replace(/[^0-9\u0621-\u064a]+/g,' ').replace(/^\s+|\s+$/g,''); return r.length>3 && /علوم|دول|ادب/.test(r) ? [r,'دعم'] : ['دعم']; }
+    if(ar){ var a = arabe(chiffres(t)); if(/دعم|داعم|انشط/.test(a)) { var r = a.replace(/دعم/g,' ').replace(/[^0-9\u0621-\u064a]+/g,' ').replace(/^\s+|\s+$/g,''); return r.length>3 && /علوم|دول|ادب/.test(r) ? [r,'دعم'] : ['دعم']; }
       var m = a.match(/(?:ج[\u0621-\u064a]*|[12]\s*(?:باك|ب)?)\s*(?:م\s)?\s*(?:علوم|ادب|اداب|دول[\u0621-\u064a]*)[\u0621-\u064a]*\s*\d?/g); return m || (/[A-Za-z]{2}/.test(t) ? morceaux(t.replace(/[\u0600-\u06ff]+/g,' ')) : [t]); }
     var u = haut(t).replace(/[.,;:'"`*•·~_=<>\[\]{}]/g,' '), pos = [], x; DEBUT.lastIndex = 0;
     while((x = DEBUT.exec(u))){ pos.push(x.index); if(DEBUT.lastIndex===x.index) DEBUT.lastIndex++; }
@@ -246,19 +253,20 @@ var ScanTS = (function(){
     return out;
   }
   /* un morceau de texte → classe la plus vraisemblable ; connues = {forme compacte: {classe, poids}} */
-  function decoder(t, connues){
+  function decoder(t, connues, cycle){
     if(/[\u0621-\u064a]/.test(t)){ var q = classe(t); return q==='Soutien' || /^(TC|[12]BAC|\dAC)/.test(q) ? {classe:q, c:0.4, marge:/\d$/.test(q)||q==='Soutien' ? 0.5 : 0} : null; }
-    var u = compact(t), nm = /^\s*([123ILJ])\s*[\/1I]\s*([1-9])\s*$/.exec(haut(t)); if(nm) return {classe:(/\d/.test(nm[1]) ? nm[1] : '1')+'AC'+nm[2], c:0.2, marge:/\d/.test(nm[1]) ? 0.6 : 0.2};
+    t = str(t).replace(/\b(?:la\s+)?(?:lecture|langue|exp\.?|expression|orale?|[ée]crite?|communication|commum?\.?|productions?|lexique)\b.*$/i,' ');
+    var u = compact(t).replace(/^[E8Z]EMEA/,'2EMEA').replace(/^E([MN]E)A/,'2EMEA'), nm = /^\s*([123ILJ])\s*[\/1I]\s*([1-9])\s*$/.exec(haut(t)); if(nm) return {classe:(/\d/.test(nm[1]) ? nm[1] : '1')+'AC'+nm[2], c:0.2, marge:/\d/.test(nm[1]) ? 0.6 : 0.2};
     if(u.length<2) return null;
     if(/^S[O0E][UN]|^S0U/.test(u) && u.length>=4) return {classe:'Soutien', c:0, marge:1};
     var best = null, sec = null;
-    function voir(k, c, poids){ var reste = Math.max(0, u.length-k.length-1), d = cout(reste ? u.slice(0, k.length+1) : u, k)+reste*0.4-poids+(/\d$/.test(k) ? 0 : 0.45); if(!best || d<best.d){ if(best && best.classe!==c) sec = best; best = {d:d, classe:c}; } else if(c!==best.classe && (!sec || d<sec.d)) sec = {d:d, classe:c}; }
+    function voir(k, c, poids){ var d = coutDebut(u, k)-poids+(/\d$/.test(k) ? 0 : 0.45); if(!best || d<best.d){ if(best && best.classe!==c) sec = best; best = {d:d, classe:c}; } else if(c!==best.classe && (!sec || d<sec.d)) sec = {d:d, classe:c}; }
     var lk = [], k; for(k in connues) if(k) voir(k, connues[k].classe, connues[k].poids);
-    grammaire().forEach(function(g){ if(!connues[g]) voir(g, g, 0); });
-    if(!best || best.d>0.36*Math.max(4,u.length)) return null;
+    grammaire().forEach(function(g){ var col = /^\d(?:EME)?A/.test(g); if(connues[g] || (cycle==='qualifiant' && col) || (cycle==='college' && !col)) return; voir(g, g, 0); });
+    if(!best || best.d>0.36*Math.max(4,Math.min(u.length,9))) return null;
     return {classe:classe(best.classe.replace(/EMEAC/,'AC')), c:Math.max(0,best.d), marge:sec ? sec.d-best.d : 2};
   }
-  var MODELES = [[8,9,10,11,14,15,16,17],[8.5,9.5,10.5,11.5,14.5,15.5,16.5,17.5],[8,9,10,11,12,14,15,16,17,18],[8.5,9.5,10.5,11.5,12.5,14.5,15.5,16.5,17.5],[8,9,10,11,12,13,14,15,16,17],[9.5,10.5,11.5,12.5,14.5,15.5,16.5,17.5],[8,9,10,11,15,16,17,18]];
+  var MODELES = [[8.5,9.5,10.5,11.5,14,15,16,17],[8,9,10,11,14.5,15.5,16.5,17.5],[8,9,10,11,14,15,16,17],[8.5,9.5,10.5,11.5,14.5,15.5,16.5,17.5],[8,9,10,11,12,14,15,16,17,18],[8.5,9.5,10.5,11.5,12.5,14.5,15.5,16.5,17.5],[8,9,10,11,12,13,14,15,16,17],[9.5,10.5,11.5,12.5,14.5,15.5,16.5,17.5],[8,9,10,11,15,16,17,18]];
   function droite(P){ var n = P.length, sx = 0, sy = 0, sxx = 0, sxy = 0; P.forEach(function(p){ sx += p[0]; sy += p[1]; sxx += p[0]*p[0]; sxy += p[0]*p[1]; }); var d = n*sxx-sx*sx, b = d ? (n*sxy-sx*sy)/d : 0; return [(sy-b*sx)/n, b]; }
   function mediane(a){ a = a.slice().sort(function(x,y){ return x-y; }); return a.length ? a[Math.floor(a.length/2)] : 0; }
 
@@ -285,7 +293,7 @@ var ScanTS = (function(){
     var choix = null;
     MODELES.forEach(function(M, mi){ var P = [], hors = 0; H.forEach(function(p){ var k = M.indexOf(p.a); if(k<0) hors++; else P.push([k, p.x]); });
       if(P.length<2) return; var ref = P.slice(); if(best.n<5) ref.push([-1, jx]); var f = droite(ref); if(Math.abs(f[1])<0.03) return; var e = 0; ref.forEach(function(q){ e += Math.abs(q[1]-f[0]-f[1]*q[0]); }); e = e/ref.length/Math.abs(f[1]);
-      var bord = Math.abs((jx-(f[0]-f[1]))/f[1]), sc = e+hors*0.6+mi*0.001+(bord>0.8 ? 0.4 : 0); if(!choix || sc<choix.sc) choix = {sc:sc, M:M, f:f, e:e}; });
+      var bord = Math.abs((jx-(f[0]-f[1]))/f[1]), sc = e+hors*0.6+(mi<2 ? 0.05 : 0)+mi*0.001+(bord>0.8 ? 0.4 : 0); if(!choix || sc<choix.sc) choix = {sc:sc, M:M, f:f, e:e}; });
     if(!choix || choix.sc>1.5) return null;
     var pas = Math.abs(choix.f[1]), C = choix.M.map(function(a, k){ var v = H.filter(function(p){ return p.a===a; }).map(function(p){ return p.x; }); return {a:a*60, x:v.length ? mediane(v) : choix.f[0]+choix.f[1]*k, lu:v.length>0}; });
     C.sort(function(p,q){ return p.x-q.x; });
@@ -318,26 +326,27 @@ var ScanTS = (function(){
         cols.forEach(function(c, ci){ var idx = n===1 ? 0 : n>=k ? Math.floor((ci+0.5)*n/k) : Math.min(n-1, Math.floor((ci+0.5)*n/k)); var q = j+'-'+c.a; (cases[q] = cases[q]||{j:j, a:c.a, L:[]}).L.push({t:L[idx], rang:rang, r:Math.abs(r), k:k, n:n, haute:haute}); });
       });
     });
+    if(opts.tableau){ var TB = casesTableau(opts.tableau, {colonnes:G.C.map(function(c){ return c.a; }), droiteAGauche:G.jx>G.C[G.C.length-1].x}); TB.forEach(function(x){ var q = x.j+'-'+x.a; if(!cases[q] && vide(x.t)) return; (cases[q] = cases[q]||{j:x.j, a:x.a, L:[]}).L.push({t:x.t, rang:0, r:0, k:1, n:1, tab:true}); }); }
     function lireCases(){
       var S = [];
-      for(var q in cases){ var v = {}, net = {}, tot = 0, enc = 0;
-        cases[q].L.forEach(function(x){ var d = decoder(x.t, connues); var brut = str(x.t).replace(/[^A-Za-z0-9\u0621-\u064a]/g,''); if(brut.length>=3) enc++; if(!d) return;
-          var p = (x.rang ? 0.35 : 1)*(1/(0.5+d.c))*(d.marge>0.3 ? 1 : 0.6)*(x.haute ? 0.6 : 1)*(x.n<x.k ? 0.85 : 1); v[d.classe] = (v[d.classe]||0)+p; tot += p; if(!x.rang && d.c+(connues[compact(d.classe)] ? connues[compact(d.classe)].poids : 0)<=0.45 && (d.classe==='Soutien' || compact(x.t).slice(-1)===d.classe.slice(-1))) net[d.classe] = (net[d.classe]||0)+1; });
+      for(var q in cases){ var v = {}, net = {}, nt = {}, nv = {}, tb = {}, tot = 0, enc = 0;
+        cases[q].L.forEach(function(x){ var d = decoder(x.t, connues, opts.cycle); var brut = str(x.t).replace(/[^A-Za-z0-9\u0621-\u064a]/g,''); if(brut.length>=3) enc++; if(!d) return;
+          var p = (x.rang ? 0.35 : 1)*(1/(0.5+d.c))*(d.marge>0.3 ? 1 : 0.6)*(x.haute ? 0.6 : 1)*(x.n<x.k ? 0.85 : 1); v[d.classe] = (v[d.classe]||0)+p; tot += p; if(x.tab) tb[d.classe] = 1; if(!x.rang && d.c+(connues[compact(d.classe)] ? connues[compact(d.classe)].poids : 0)<=0.45 && (d.classe==='Soutien' || compact(x.t).slice(-1)===d.classe.slice(-1))) net[d.classe] = (net[d.classe]||0)+1, x.tab ? (nt[d.classe] = 1) : (nv[d.classe] = 1); });
         var b = null, s = null; for(var c in v){ if(b===null || v[c]>v[b]){ s = b; b = c; } else if(s===null || v[c]>v[s]) s = c; }
         if(b===null){ if(enc) S.push({j:cases[q].j, a:cases[q].a, classe:'?', part:0, tot:0}); continue; }
-        S.push({j:cases[q].j, a:cases[q].a, classe:b, part:v[b]/tot, tot:v[b], net:net[b]||0});
+        S.push({j:cases[q].j, a:cases[q].a, classe:b, part:v[b]/tot, tot:v[b], net:net[b]||0, deux:!!(nt[b] && nv[b]), tb:!!tb[b]});
       }
       return S;
     }
     /* récapitulatif : classes écrites au-dessus de la grille, avec leur nombre d'heures */
-    mots.forEach(function(m){ var y = m.y+m.h/2; if(y>G.y0-0.12 || m.x>0.55) return; m.t.slice(0,2).forEach(function(t, rang){ morceaux(str(t)).forEach(function(p){ if(/^\d\/\d/.test(p) && opts.cycle==='qualifiant') return; var d = decoder(p, connues); if(d && d.classe!=='Soutien' && d.c<1.3 && /\d$/.test(d.classe)){ var k = compact(d.classe); if(!connues[k]) connues[k] = {classe:d.classe, poids:rang ? 0.1 : 0.3}; else connues[k].poids = Math.min(0.6, connues[k].poids+0.12); } }); }); });
+    mots.forEach(function(m){ var y = m.y+m.h/2; if(y>G.y0-0.12 || m.x>0.55) return; m.t.slice(0,2).forEach(function(t, rang){ morceaux(str(t)).forEach(function(p){ if(/^\d\/\d/.test(p) && opts.cycle==='qualifiant') return; var d = decoder(p, connues, opts.cycle); if(d && d.classe!=='Soutien' && d.c<1.3 && /\d$/.test(d.classe)){ var k = compact(d.classe); if(!connues[k]) connues[k] = {classe:d.classe, poids:rang ? 0.1 : 0.3}; else connues[k].poids = Math.min(0.6, connues[k].poids+0.12); } }); }); });
     var S = lireCases();
     /* seconde passe : les classes vues plusieurs fois dans la grille servent de référence aux cases mal lues */
     var freq = {}; S.forEach(function(x){ if(x.classe!=='?' && x.classe!=='Soutien') freq[x.classe] = (freq[x.classe]||0)+x.part; });
     for(var c in freq){ var kk = compact(c); if(freq[c]>=1.5) connues[kk] = {classe:c, poids:Math.min(0.9, (connues[kk] ? connues[kk].poids : 0)+0.1*freq[c])}; }
     S = lireCases();
     var cnt = {}; S.forEach(function(x){ cnt[x.classe] = (cnt[x.classe]||0)+1; });
-    S.forEach(function(x){ o.horaire.push({jour:JOURS[x.j], debut:hhmm(x.a), fin:hhmm(x.a+60), classe:x.classe==='?' ? 'Classe ?' : x.classe, sur:x.classe!=='?' && x.part>0.6 && x.net>=2 && (x.classe==='Soutien' || (/\d$/.test(x.classe) && cnt[x.classe]>=2))}); });
+    S.forEach(function(x){ o.horaire.push({jour:JOURS[x.j], debut:hhmm(x.a), fin:hhmm(x.a+60), classe:x.classe==='?' ? 'Classe ?' : x.classe, sur:x.classe!=='?' && x.part>0.6 && (opts.tableau ? x.deux || (x.tb && x.net>=2) : x.net>=2) && (x.classe==='Soutien' || (/\d$/.test(x.classe) && cnt[x.classe]>=2))}); });
     var f = fiche(o, opts); f.source = 'hors ligne';
     return {fiche:f, grille:true, colonnes:G.C.map(function(c){ return c.a; })};
   }
@@ -376,29 +385,37 @@ var ScanTS = (function(){
     if(m && !/^(?:T\.?\s*C|[1-3]\s*(?:ERE?|EME|E)?\s*(?:BAC?|AC|ASC|APIC)?)\s*$/i.test(trim(m[1])) && !/^[123]\s*[\/\-]\s*\d{1,2}$/.test(s)) return [trim(m[1]), m[2].replace(/^(\d+)\s*ق$/,'ق$1')];
     return [s, ''];
   }
-  /* Grille et récapitulatif lus en tableaux → fiche. col : horaires connus par la mise en page (minutes), à défaut de l'en-tête lu. */
-  function depuisTableaux(q, opts){
-    var L = lignesTableau(q.grille), o = {horaire:[], recap:[]}, col = null, dj = -1, i, k;
+  /* Cases d'une grille lue en tableau : [{j, a, t}]. La mise en page (colonnes) fait foi sur l'en-tête lu. */
+  function casesTableau(txt, q){
+    var L = lignesTableau(txt), col = null, i, k, larg = 0, out = []; q = q || {};
     for(i=0;i<L.length && i<4;i++){ var H = L[i].map(function(c){ return plage(c); }), n = H.filter(Boolean).length; if(n>=4 && H.every(function(h){ return !h || h[0]>=420; })){ col = H; L = L.slice(i+1); break; } }
-    var larg = 0; L.forEach(function(r){ larg = Math.max(larg, r.length); });
-    var C = q.colonnes && q.colonnes.slice(); if(C && !q.croissant) C = C.slice();
-    if(C && C.length && larg){ /* la mise en page fait foi : colonnes de gauche à droite */
-      var dec = q.droiteAGauche===false ? larg-C.length : 0; if(larg===C.length+1 || larg===C.length){ var nc = []; for(k=0;k<larg;k++) nc.push(null); C.forEach(function(a, x){ if(nc[x+dec]!==undefined) nc[x+dec] = [a, a+60]; }); 
-        if(!col || col.filter(Boolean).length<C.length || larg===C.length+1) col = nc; } }
-    if(!col) return fiche(o, opts);
-    /* jours : lus sur chaque ligne, sinon l'ordre des lignes (six lignes, du lundi au samedi) */
-    var js = L.map(function(r){ var j = -1; for(var z=r.length-1; z>=0 && j<0; z--) if(!col[z]) j = jour(r[z]); return j; }), lus = js.filter(function(j){ return j>=0; }).length;
-    var ok = true, pr = -1; js.forEach(function(j){ if(j>=0){ if(j<=pr) ok = false; pr = j; } });
-    if(L.length===6 && (!ok || lus<6)){ var coh = js.every(function(j, x){ return j<0 || j===x || !ok; }); if(coh) js = [0,1,2,3,4,5]; }
-    else js.forEach(function(j, x){ if(j<0 && x>0 && js[x-1]>=0 && (js[x+1]===undefined || js[x+1]<0 || js[x+1]===js[x-1]+2)) js[x] = js[x-1]+1; if(j<0 && x===0 && js[1]===1) js[0] = 0; });
-    L.forEach(function(r, y){ if(js[y]<0 || js[y]>5) return; r.forEach(function(c, z){ if(!col[z] || vide(c)) return; var p = sansSalle(c); if(vide(p[0])) return;
-      o.horaire.push({jour:JOURS[js[y]], debut:hhmm(col[z][0]), fin:hhmm(col[z][1]), classe:p[0], salle:p[1]}); }); });
-    /* récapitulatif : ligne des classes, ligne des heures */
-    var R = lignesTableau(q.recap), rc = null, rh = null;
+    L = L.filter(function(r){ return r.length>=3; }); L.forEach(function(r){ larg = Math.max(larg, r.length); });
+    var C = q.colonnes; if(C && C.length && (larg===C.length+1 || larg===C.length || larg===C.length+2)){ var dec = q.droiteAGauche===false ? larg-C.length : 0; col = []; for(k=0;k<larg;k++) col.push(null); C.forEach(function(a, x){ if(x+dec<larg) col[x+dec] = [a, a+60]; }); }
+    if(!col) return out;
+    var js = L.map(function(r){ var j = -1; for(var z=r.length-1; z>=0 && j<0; z--) if(!col[z]) j = jour(r[z]); return j; }), pr = -1, ok = true;
+    js.forEach(function(j){ if(j>=0){ if(j<=pr) ok = false; pr = j; } });
+    if(!ok) js = js.map(function(){ return -1; });
+    if(L.length===6 && js.every(function(j, x){ return j<0 || j===x; })) js = [0,1,2,3,4,5];
+    else for(i=0;i<js.length;i++) if(js[i]<0){ if(i && js[i-1]>=0 && (js[i+1]===undefined || js[i+1]<0 || js[i+1]===js[i-1]+2)) js[i] = js[i-1]+1; else if(!i && js[1]===1) js[0] = 0; }
+    L.forEach(function(r, y){ if(js[y]<0 || js[y]>5) return;
+      for(var z=0;z<r.length;z++){ if(!col[z] || vide(r[z])) continue; var t = r[z], suiv = r[z+1];
+        /* classe écrite sur deux colonnes et coupée par le trait : « 1BAC | SEF2 » */
+        if(col[z+1] && !vide(suiv) && Math.abs(col[z+1][0]-col[z][0])===60 && /^\W*(?:T\.?\s*C\.?|[123]?\s*(?:ERE?|EME)?\s*B\s*A?\s*C?(?:\s*S[A-Z]{0,2})?|[1-3]\s*(?:EME|ERE)?)\W*$/i.test(t) && !/^\W*(?:T\s*C|[1-3]\s*(?:B|A|EME)|sout)/i.test(suiv)){ t = t+suiv; out.push({j:js[y], a:col[z][0], t:t}); out.push({j:js[y], a:col[z+1][0], t:t}); z++; continue; }
+        out.push({j:js[y], a:col[z][0], t:t}); } });
+    return out;
+  }
+  function lireRecap(txt, opts){
+    var R = lignesTableau(txt), rc = null, rh = null, out = [];
     R.forEach(function(r){ var cl = r.filter(function(c){ return /^(TC|[12]BAC|\dAC|\dAPIC)/.test(classe(sansSalle(c)[0], opts && opts.cycle)); }).length, nb = r.filter(function(c){ var x = nombre(c); return /^\D*\d{1,2}\D*$/.test(c) && x>=1 && x<=10; }).length;
       if(!rc && cl>=1) rc = r; else if(rc && !rh && nb>=Math.max(1,cl) && !r.some(function(c){ return /تلام|effectif/i.test(arabe(c)); })) rh = r; });
-    if(rc){ var de = rh ? rh.length-rc.length : 0; rc.forEach(function(c, z){ var v = classe(sansSalle(c)[0], opts && opts.cycle); if(!/^(TC|[12]BAC|\dAC|\dAPIC)/.test(v)) return; var hh = rh ? nombre(rh[z+(de>0 && z ? 0 : 0)]) : 0; o.recap.push({classe:v, heures:hh<=10 ? hh : 0}); }); }
-    var mt = /المنجز[\u0629\u0647]\s*:?\D{0,6}(\d{1,2})/.exec(arabe(chiffres(q.recap))); if(mt) o.totalHeures = +mt[1];
+    if(rc) rc.forEach(function(c, z){ var v = classe(sansSalle(c)[0], opts && opts.cycle); if(!/^(TC|[12]BAC|\dAC|\dAPIC)/.test(v)) return; var hh = rh ? nombre(rh[z]) : 0; out.push({classe:v, heures:hh<=10 ? hh : 0}); });
+    return out;
+  }
+  /* Grille lue en tableau, sans les positions des mots. */
+  function depuisTableaux(q, opts){
+    var o = {horaire:[], recap:lireRecap(q.recap||'', opts)};
+    casesTableau(q.grille, q).forEach(function(x){ var p = sansSalle(x.t), d = decoder(p[0], {}, opts && opts.cycle); o.horaire.push({jour:JOURS[x.j], debut:hhmm(x.a), fin:hhmm(x.a+60), classe:d ? d.classe : p[0], salle:p[1], sur:!!d && d.c<0.45}); });
+    var mt = /المنجز[\u0629\u0647]\s*:?\D{0,6}(\d{1,2})/.exec(arabe(chiffres(q.recap||''))); if(mt) o.totalHeures = +mt[1];
     var f = fiche(o, opts); f.source = 'tableau'; return f;
   }
   /* Deux lectures de la même page (mots positionnés, tableau, IA) : l'accord confirme, le désaccord signale. */
@@ -406,7 +423,7 @@ var ScanTS = (function(){
     function H(f){ var m = {}; f.horaire.forEach(function(x){ var j = jour(x.jour), a = heure(x.debut), b = heure(x.fin); for(;a<b;a+=60) m[j*10000+a] = {j:j, a:a, b:Math.min(b,a+60), classe:x.classe, salle:x.salle, sur:x.sur}; }); return m; }
     if(!p || !p.horaire.length) return s2; if(!s2 || !s2.horaire.length) return p;
     var A = H(p), B = H(s2), o = {horaire:[]}, k, ecart = 0, seuls = 0;
-    for(k in A){ var x = A[k], y = B[k]; if(y){ if(cle(y.classe)!==cle(x.classe) && !proche(x.classe, y.classe) && y.classe!=='Classe ?'){ if(y.sur){ x.sur = false; ecart++; } } if(!x.salle) x.salle = y.salle; } o.horaire.push(x); }
+    for(k in A){ var x = A[k], y = B[k]; if(y){ var meme = cle(y.classe)===cle(x.classe) || proche(x.classe, y.classe); if(meme) x.sur = true; else if(y.sur && y.classe!=='Classe ?'){ x.sur = false; ecart++; } if(!x.salle) x.salle = y.salle; } o.horaire.push(x); }
     for(k in B) if(!A[k] && B[k].sur){ B[k].sur = false; seuls++; o.horaire.push(B[k]); }
     var f = fiche({nom:p.nom||s2.nom, nomAr:p.nomAr||s2.nomAr, ppr:p.ppr||s2.ppr, etablissement:p.etablissement||s2.etablissement, matiere:p.matiere||s2.matiere, recap:p.recap.length ? p.recap : s2.recap, totalHeures:p.total||s2.total,
       horaire:o.horaire.map(function(x){ return {jour:JOURS[x.j], debut:hhmm(x.a), fin:hhmm(x.b), classe:x.classe, salle:x.salle, sur:x.sur}; })});
