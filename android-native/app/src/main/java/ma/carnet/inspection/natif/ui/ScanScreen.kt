@@ -1,7 +1,6 @@
 package ma.carnet.inspection.natif.ui
 
 import android.app.Activity
-import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,7 +37,7 @@ import org.json.JSONObject
 /** Scanner un tableau de service : depuis la tâche de validation, la fiche enseignant(e) ou la fiche établissement. */
 @Composable
 fun ScanScreen(ensId: String, etabId0: String, taskId: String) {
-    val ctx = LocalContext.current; val act = LocalActivity.current; val scope = rememberCoroutineScope(); val clip = LocalClipboardManager.current
+    val ctx = LocalContext.current; val act = remember(ctx) { var c: android.content.Context? = ctx; while (c is android.content.ContextWrapper && c !is Activity) c = c.baseContext; c as? Activity }; val scope = rememberCoroutineScope(); val clip = LocalClipboardManager.current
     val etabId = etabId0.ifEmpty { Store.byId("enseignants", ensId)?.s("etablissementId") ?: "" }
     val pages = remember { mutableStateListOf<ScanTS.Page>() }
     var dossiers by remember { mutableStateOf<List<ScanTS.Dossier>>(emptyList()) }
