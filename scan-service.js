@@ -204,6 +204,33 @@ var ScanTS = (function(){
     });
     return out;
   }
+  /* À qui est la page ? textes = tout ce qui y est lu (et le nom du fichier). Le PPR prime, puis le nom. */
+  function reconnaitre(textes, ens, ctx){
+    ctx = ctx || {}; var num = {}, i, k, best = null, sec = 0;
+    textes.forEach(function(t){ var n = chiffres(t).replace(/[^0-9]+/g,' ').split(' '), c = chiffres(t).replace(/[\s.\-|\[\]]/g,''); n.concat(c.match(/\d{5,9}/g)||[]).forEach(function(x){ if(x.length>=5) num[x] = 1; }); });
+    function r(e, s, sur){ return {id:e.id, nom:e.nom, score:Math.round(s*100)/100, sur:sur}; }
+    for(i=0;i<ens.length;i++){ var p = chiffres(ens[i].ppr).replace(/\D/g,''); if(p.length>=5 && num[p]) return r(ens[i], 1, true); }
+    var T = []; textes.forEach(function(t){ t = trim(t); if(t.length>120) t = t.slice(0,120); var u = t.replace(/^.*(?:majuscules?\)?|الاسم\s*و?\s*النسب|Nom\s+et\s+Pr[ée]nom)\s*[:.)]*/i,''); u = u.replace(/[_\d]+/g,' ').replace(/feuille|personnelle|pdf|jpe?g|png|tableau|service/gi,' '); if(mots(u).length>=2 && mots(u).length<=7) T.push(u); });
+    var pool = {}; textes.forEach(function(t){ mots(t).forEach(function(w){ if(w.length>=4) pool[w] = 1; }); }); pool = Object.keys(pool);
+    ens.forEach(function(e){ var s = 0; [e.nom, e.nomAr].forEach(function(n){ var w = mots(n||''); if(w.length<2 || w.join('').length<9) return; var tot = 0; if(w.every(function(x){ var b = 0; pool.forEach(function(y){ if(Math.abs(x.length-y.length)<3) b = Math.max(b, 1-dist(x,y)/Math.max(x.length,y.length)); }); tot += b; return b>=0.74; })) s = Math.max(s, tot/w.length-0.05); });
+      [e.nom, e.nomFr, e.nomAr].forEach(function(n){ var w = mots(n||''); if(w.length<2) return; T.forEach(function(t){ var tw = mots(t), pris = {}, tot = 0; w.forEach(function(x){ var b = 0, z = -1; tw.forEach(function(y, q){ if(pris[q]) return; var d = 1-dist(x,y)/Math.max(x.length,y.length); if(d>b){ b = d; z = q; } }); if(b>=0.6){ pris[z] = 1; tot += b; } }); s = Math.max(s, tot/w.length); }); });
+      if(s && ctx.etablissementId && e.etablissementId===ctx.etablissementId) s += 0.05; if(!best || s>best.s){ if(best) sec = best.s; best = {e:e, s:s}; } else if(s>sec) sec = s; });
+    return best && best.s>=0.72 ? r(best.e, Math.min(1,best.s), best.s>=0.86 && best.s-sec>=0.12) : null;
+  }
+  /* Pages lues → dossiers. P = [{grille, id, sur, source}] ; une page de grille par dossier, l'identité (recto ou verso) s'y rattache. */
+  function assembler(P){
+    var out = [], src = {}, ordre = [];
+    P.forEach(function(p, i){ var k = String(p.source||''); if(!src[k]){ src[k] = []; ordre.push(k); } src[k].push(i); });
+    ordre.forEach(function(k){ var L = src[k], g = L.filter(function(i){ return P[i].grille; });
+      function id(l){ var b = null; l.forEach(function(i){ if(P[i].id && (!b || (P[i].sur && !b.sur))) b = {id:P[i].id, sur:!!P[i].sur}; }); return b || {id:'', sur:false}; }
+      if(g.length<=1){ var a = id(L); out.push({page:g.length ? g[0] : L[0], pages:L, id:a.id, sur:a.sur, vide:!g.length}); return; }
+      var D = g.map(function(i){ return {page:i, pages:[i]}; });
+      L.forEach(function(i){ if(P[i].grille) return; var av = null, ap = null; D.forEach(function(d){ if(d.page<i) av = d; if(!ap && d.page>i) ap = d; });
+        function m(d){ return !d ? -9 : (P[i].id && P[d.page].id ? (P[i].id===P[d.page].id ? 4 : -3) : 0)+(d.pages.length>1 ? -2 : 0)+(Math.abs(d.page-i)===1 ? 1 : 0); }
+        var d = m(av)>m(ap) ? av : ap; if(L[0]===i) d = m(av)>m(ap)+0.5 ? av : ap; if(d) d.pages.push(i); });
+      D.forEach(function(d){ var a = id(d.pages); d.id = a.id; d.sur = a.sur; d.pages.sort(function(x,y){ return x-y; }); out.push(d); }); });
+    return out;
+  }
   /* Créneaux à enregistrer : une case laissée non confirmée garde « (à vérifier) », ce qui la maintient en doute au contrôle. */
   function enregistrer(horaire, matiere){
     return (horaire||[]).filter(function(x){ return !vide(x.classe); }).map(function(x){
@@ -441,10 +468,13 @@ var ScanTS = (function(){
     else if(q.op==='tableaux') r = {fiche:depuisTableaux(q, q.opts||{})};
     else if(q.op==='fusion') r = {fiche:fusionner(q.a, q.b)};
     else if(q.op==='mots') r = depuisMots(q.mots||[], q.opts);
+    else if(q.op==='reconnaitre') r = {ens:reconnaitre(q.textes||[], q.ens||[], q.ctx)};
+    else if(q.op==='assembler') r = {dossiers:assembler(q.pages||[])};
+    else if(q.op==='fiche') r = {fiche:fiche(q.fiche||{}, q.opts)};
     else if(q.op==='rapprocher') r = {ens:rapprocher(q.fiche, q.ens||[], q.ctx)};
     else if(q.op==='enregistrer') r = {horaire:enregistrer(q.horaire, q.matiere)};
     return JSON.stringify(r);
   }
-  return {VERSION:VERSION, PROMPT:PROMPT, A_VERIFIER:A_VERIFIER, lire:lire, grouper:grouper, rapprocher:rapprocher, enregistrer:enregistrer, classe:classe, extraire:extraire, depuisMots:depuisMots, zones:zones, depuisTableaux:depuisTableaux, fusionner:fusionner, json:json};
+  return {VERSION:VERSION, PROMPT:PROMPT, A_VERIFIER:A_VERIFIER, lire:lire, grouper:grouper, rapprocher:rapprocher, reconnaitre:reconnaitre, assembler:assembler, enregistrer:enregistrer, classe:classe, extraire:extraire, depuisMots:depuisMots, zones:zones, depuisTableaux:depuisTableaux, fusionner:fusionner, json:json};
 })();
 if(typeof module!=='undefined' && module.exports) module.exports = ScanTS;
