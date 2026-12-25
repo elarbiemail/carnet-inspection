@@ -3,7 +3,7 @@
    (créneaux d'emploi du temps), la recoupe avec le récapitulatif de la fiche et signale ce qui reste à vérifier.
    Rien n'est enregistré ici : l'inspecteur relit et confirme. JavaScript ES5, sans dépendance. */
 var ScanTS = (function(){
-  var VERSION = 1;
+  var VERSION = 2;
   var JOURS = ['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi'];
   var A_VERIFIER = ' (à vérifier)';
   var PROMPT = [
@@ -260,7 +260,7 @@ var ScanTS = (function(){
   var GRAMMAIRE = null;
   function grammaire(){
     if(GRAMMAIRE) return GRAMMAIRE; GRAMMAIRE = [];
-    var F = {TC:['SF','S','LSH','LSHF','L','SH','SEF','T'], '1BAC':['SEF','SE','SF','S','SH','LSH','L','SMF','SM','SEG','STE','STM'], '2BAC':['SPF','SP','PCF','PC','SVT','SVTF','SE','SH','LSH','L','SMF','SMA','SMB','SEG','SGC','STE','STM']};
+    var F = {TC:['SF','SE','S','LSH','LSHF','L','SH','SEF','T'], '1BAC':['SEF','SE','SF','S','SH','LSH','L','SMF','SM','SEG','STE','STM'], '2BAC':['SPF','SP','PCF','PC','SVT','SVTF','SE','SH','LSH','L','SMF','SMA','SMB','SEG','SGC','STE','STM']};
     for(var n in F) F[n].forEach(function(f){ GRAMMAIRE.push(n+f); for(var i=1;i<=9;i++) GRAMMAIRE.push(n+f+i); });
     for(var a=1;a<=3;a++) for(var k=1;k<=9;k++){ GRAMMAIRE.push(a+'AC'+k); GRAMMAIRE.push(a+'APIC'+k); GRAMMAIRE.push(a+'ASC'+k); GRAMMAIRE.push(a+'EMEAC'+k); }
     return GRAMMAIRE;
@@ -427,8 +427,8 @@ var ScanTS = (function(){
     L.forEach(function(r, y){ if(js[y]<0 || js[y]>5) return;
       for(var z=0;z<r.length;z++){ if(!col[z] || vide(r[z])) continue; var t = r[z], suiv = r[z+1];
         /* classe écrite sur deux colonnes et coupée par le trait : « 1BAC | SEF2 » */
-        if(col[z+1] && !vide(suiv) && Math.abs(col[z+1][0]-col[z][0])===60 && /^\W*(?:T\.?\s*C\.?|[123]?\s*(?:ERE?|EME)?\s*B\s*A?\s*C?(?:\s*S[A-Z]{0,2})?|[1-3]\s*(?:EME|ERE)?)\W*$/i.test(t) && !/^\W*(?:T\s*C|[1-3]\s*(?:B|A|EME)|sout)/i.test(suiv)){ t = t+suiv; out.push({j:js[y], a:col[z][0], t:t}); out.push({j:js[y], a:col[z+1][0], t:t}); z++; continue; }
-        out.push({j:js[y], a:col[z][0], t:t}); } });
+        if(col[z+1] && !vide(suiv) && Math.abs(col[z+1][0]-col[z][0])===60 && /^\W*(?:\d{0,2}\s*ق?\s*(?=T))?(?:T\.?\s*C\.?(?:\s*[S$5][A-Z]{0,1})?|[123]?\s*(?:ERE?|EME)?\s*B\s*A?\s*C?(?:\s*S[A-Z]{0,2})?|[1-3]\s*(?:EME|ERE)?)\W*$/i.test(t) && !/^\W*(?:T\s*C|[1-3]\s*(?:B|A|EME)|sout)/i.test(suiv)){ t = (t+suiv).replace(/^\W*\d{0,2}\s*ق?\s*(?=T\s*C)/i,''); out.push({j:js[y], a:col[z][0], t:t}); out.push({j:js[y], a:col[z+1][0], t:t}); z++; continue; }
+        out.push({j:js[y], a:col[z][0], t:t.replace(/^\W*(?:\d{1,2}\s*ق?|ق\s*\d{1,2})\s*(?=T\s*\.?\s*C|[12]\s*B)/i,'')}); } });
     return out;
   }
   function lireRecap(txt, opts){
