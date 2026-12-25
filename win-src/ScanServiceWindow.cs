@@ -51,10 +51,11 @@ namespace InspectionApp.Views
             var haut = new StackPanel { Margin = new Thickness(14, 12), Spacing = 8, Children = { _actions, _etat, _barre } };
             _etat.Text = "Choisissez les feuilles personnelles (plusieurs feuilles, recto et verso, à l'endroit ou non), ou déposez-les ici. Rien n'est enregistré avant votre relecture.";
             _liste.SelectionChanged += (_, _) => { if (!_maj && _liste.SelectedIndex >= 0) { _sel = _liste.SelectedIndex; Afficher(); } };
-            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,6,*") }; Grid.SetColumn(_liste, 0);
-            var vue = new ScrollViewer { Content = _image, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto }; Grid.SetColumn(vue, 1);
-            var sp = new GridSplitter { ResizeDirection = GridResizeDirection.Columns }; Grid.SetColumn(sp, 2); var f = new ScrollViewer { Content = _form }; Grid.SetColumn(f, 3);
-            g.Children.Add(_liste); g.Children.Add(vue); g.Children.Add(sp); g.Children.Add(f); _liste.IsVisible = false;
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") }; Grid.SetColumn(_liste, 0);
+            var dr = new Grid { RowDefinitions = new RowDefinitions("5*,6,6*") }; Grid.SetColumn(dr, 1);
+            var vue = new Border { Child = _image, Background = Brushes.White, Padding = new Thickness(6) }; Grid.SetRow(vue, 0);
+            var sp = new GridSplitter { ResizeDirection = GridResizeDirection.Rows }; Grid.SetRow(sp, 1); var f = new ScrollViewer { Content = _form }; Grid.SetRow(f, 2);
+            dr.Children.Add(vue); dr.Children.Add(sp); dr.Children.Add(f); g.Children.Add(_liste); g.Children.Add(dr); _liste.IsVisible = false;
             var d = new DockPanel(); DockPanel.SetDock(haut, Dock.Top); d.Children.Add(haut); d.Children.Add(g); Content = d;
             DragDrop.SetAllowDrop(this, true); AddHandler(DragDrop.DropEvent, async (_, e) => { var l = e.Data.GetFiles()?.Select(x => x.TryGetLocalPath()).Where(x => x != null).ToList(); if (l?.Count > 0) await LireAsync(l); });
             KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); }; Closing += (_, _) => _cts?.Cancel();
