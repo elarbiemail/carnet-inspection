@@ -127,6 +127,7 @@ fun TsSection(t: JSONObject) {
         Text("${n("validee")} validée(s) · ${n("non_validee")} non validée(s) · ${n("en_attente")} en attente", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         if (etabId.isNotEmpty() || fs.isNotEmpty()) {
             Button(enabled = !busy, onClick = { controle(cur.optBoolean("tsTolerance"), true) }, modifier = Modifier.padding(top = 6.dp)) { Text(if (busy) "Contrôle en cours…" else "Contrôler et valider automatiquement") }
+            OutlinedButton(onClick = { Nav.push(Scr.Scan(etabId = etabId, taskId = id)) }) { Text("Scanner des tableaux") }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(cur.optBoolean("tsTolerance"), { v -> if (fs.any { it.optJSONObject("controle") != null }) controle(v, false) else save { it.put("tsTolerance", v) } })
                 Text("Au lycée, admettre une séance de 2 h de plus que la formule du guide (une pour les classes de 4 h)", fontSize = 12.5.sp)

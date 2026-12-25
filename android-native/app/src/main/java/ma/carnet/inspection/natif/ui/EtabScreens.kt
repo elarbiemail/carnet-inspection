@@ -143,6 +143,7 @@ fun EtabDetailScreen(id: String) {
             val ens = Store.list("enseignants").filter { it.s("etablissementId") == id }.sortedBy { norm(it.s("nom")) }
             SectionTitle("Enseignant(e)s affecté(e)s (${ens.size}) · ${ens.count { it.s("genre") == "F" }} F · ${ens.count { it.s("genre") == "H" }} H")
             ens.forEach { TeacherRow(it) }
+            OutlinedButton(onClick = { Nav.push(Scr.Scan(etabId = id)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text("Scanner les tableaux de service") }
             OutlinedButton(onClick = { Nav.push(Scr.EnsEdit(null, id)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Icon(Icons.Default.Add, null); Text("Ajouter un(e) enseignant(e)") }
             val tasks = remember(v, id) { Store.list("tasks").filter { t -> taskEtabList(t).any { it.id == id } } }.sortedByDescending { it.s("echeance") }
             SectionTitle("Tâches (${tasks.size})")
