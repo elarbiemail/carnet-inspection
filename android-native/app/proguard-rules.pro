@@ -27,3 +27,11 @@
 -keep class androidx.glance.** { *; }
 -keep class androidx.datastore.** { *; }
 -dontwarn androidx.glance.**
+
+# Rhino (contrôle des tableaux de service) : moteur interprété, classes de bureau absentes d'Android
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn java.beans.**
+-dontwarn javax.script.**
+-dontwarn javax.lang.model.**
+-dontwarn jdk.dynalink.**
