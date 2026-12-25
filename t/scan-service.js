@@ -501,6 +501,7 @@ var ScanTS = (function(){
     else if(q.op==='assembler') r = {dossiers:assembler(q.pages||[])};
     else if(q.op==='fiche') r = {fiche:fiche(q.fiche||{}, q.opts)};
     else if(q.op==='rapprocher') r = {ens:rapprocher(q.fiche, q.ens||[], q.ctx)};
+    else if(q.op==='plages') r = {plages:(q.textes||[]).map(function(t){ var s = chiffres(t).replace(/[oO]/g,'0'), m = /(\d{1,2})\D{0,2}([0-5]\d)\D{1,5}(\d{1,2})\D{0,2}([0-5]\d)/.exec(s), p = null; if(m){ p = [+m[1]*60+ +m[2], +m[3]*60+ +m[4]].sort(function(x,y){ return x-y; }); } else p = plage(t); return p && p[1]-p[0]===60 && p[0]>=420 && p[1]<=1200 ? p[0] : -1; })};
     else if(q.op==='modele') r = modele(q.horaire);
     else if(q.op==='enregistrer') r = {horaire:enregistrer(q.horaire, q.matiere)};
     return JSON.stringify(r);
