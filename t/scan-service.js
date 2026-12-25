@@ -267,7 +267,17 @@ var ScanTS = (function(){
   }
   function compact(c){ return haut(c).replace(/[^A-Z0-9]/g,''); }
   var DEBUT = /SOUTIEN|SOUT[A-Z]*|S[OE]NT[A-Z]*|SOU[A-Z]{2,}|S0UT[A-Z]*|T\s?[CGLES]\s?(?=[LS5$8]|\d|T|\s|$)|[123IAZLS4]?\s?[B8R]\s?[AB4]\s?[CGLES](?=\s?[A-Z0-9])|[1-3ZIL]\s?(?:E|È)?M?E?\s?A\s?(?:PI|S)?C|[1-3]\s?(?:EM|ER|ÉM|EME|ME)\s?[A-Z\/]|[1-3]\s?\/\s?\d/g;
+  /* Classes de collège notées « 2/3 » : la barre est souvent lue « 1 », et un « 1 » à empattement est lu « 4 », « 7 » ou « f ».
+     L'écriture se juge sur toute la feuille : aucun niveau 4 n'existe, un « 4 » en tête est donc un « 1 ». */
+  var graphie = {on:false, un:false}, TROIS = /^\s*([1-9ILJFTY])\s*[\/1ILJ!]\s*([1-9ILJFTY])\s*$/;
+  function trois(t){ return TROIS.exec(haut(str(t).replace(/[|\\]/g,'/')).replace(/[.,;:'"`*]/g,'')); }
+  function jugerGraphie(textes, cycle){
+    var n = 0, q = 0, k = 0; graphie = {on:false, un:false}; if(cycle==='qualifiant') return;
+    textes.forEach(function(t){ t = trim(t); if(!t || t.replace(/\s/g,'').length<2) return; var m = trois(t); if(m){ n++; if(/[4-9FTY]/.test(m[1])) q++; } else if(/BAC|TC|SOUT/i.test(haut(t))) k++; });
+    graphie.on = n>=6 && n>2*k; graphie.un = graphie.on && q>=3;
+  }
   function morceaux(t){
+    if(graphie.on && trois(t)) return [t];
     var ar = /[\u0621-\u064a]/.test(t);
     if(ar){ var a = arabe(chiffres(t)); if(/دعم|داعم|انشط/.test(a)) { var r = a.replace(/دعم/g,' ').replace(/[^0-9\u0621-\u064a]+/g,' ').replace(/^\s+|\s+$/g,''); return r.length>3 && /علوم|دول|ادب/.test(r) ? [r,'دعم'] : ['دعم']; }
       var m = a.match(/(?:ج[\u0621-\u064a]*|[12]\s*(?:باك|ب)?)\s*(?:م\s)?\s*(?:علوم|ادب|اداب|دول[\u0621-\u064a]*)[\u0621-\u064a]*\s*\d?/g); return m || (/[A-Za-z]{2}/.test(t) ? morceaux(t.replace(/[\u0600-\u06ff]+/g,' ')) : [t]); }
@@ -281,6 +291,7 @@ var ScanTS = (function(){
   }
   /* un morceau de texte → classe la plus vraisemblable ; connues = {forme compacte: {classe, poids}} */
   function decoder(t, connues, cycle){
+    var g3 = graphie.on ? trois(t) : null; if(g3){ var na = /[1-3]/.test(g3[1]) ? g3[1] : '1', nb3 = /[1-9]/.test(g3[2]) ? g3[2] : '1', sf = 0.6; if(graphie.un && /[47]/.test(nb3)){ nb3 = '1'; sf = 0.35; } return {classe:na+'AC'+nb3, c:0.2, marge:sf}; }
     if(/[\u0621-\u064a]/.test(t)){ var q = classe(t); return q==='Soutien' || /^(TC|[12]BAC|\dAC)/.test(q) ? {classe:q, c:0.4, marge:/\d$/.test(q)||q==='Soutien' ? 0.5 : 0} : null; }
     t = str(t).replace(/\b(?:la\s+)?(?:lecture|langue|exp\.?|expression|orale?|[ée]crite?|communication|commum?\.?|productions?|lexique)\b.*$/i,' ');
     var u = compact(t).replace(/^[E8Z]EMEA/,'2EMEA').replace(/^E([MN]E)A/,'2EMEA'), nm = /^\s*([123ILJ])\s*[\/1I]\s*([1-9])\s*$/.exec(haut(t)); if(nm) return {classe:(/\d/.test(nm[1]) ? nm[1] : '1')+'AC'+nm[2], c:0.2, marge:/\d/.test(nm[1]) ? 0.6 : 0.2};
@@ -351,6 +362,7 @@ var ScanTS = (function(){
     var connues = {}; (opts.classes||[]).forEach(function(c){ var k = compact(c); if(k.length>2) connues[k] = {classe:c, poids:0.25}; });
     /* cases */
     var cases = {};
+    jugerGraphie((opts.tableau ? casesTableau(opts.tableau, {colonnes:G.C.map(function(c){ return c.a; }), droiteAGauche:G.jx>G.C[G.C.length-1].x}).map(function(x){ return x.t; }) : []).concat(mots.filter(function(m){ return m.y>G.y0; }).map(function(m){ return m.t[0]; })), opts.cycle);
     mots.forEach(function(m){
       var cx = m.x+m.w/2, y = G.dy(cx, m.y+m.h/2), j = Math.round((y-G.ligne(0))/G.dj), r = (y-G.ligne(j))/G.dj; if(j<0 || j>5 || y<G.y0+G.dj*0.45) return;
       var cols = G.C.filter(function(c){ var rec = Math.min(m.x+m.w, c.d)-Math.max(m.x, c.g); return rec>0.42*(c.d-c.g) || (rec>0 && cx>=c.g && cx<c.d); }); if(!cols.length) return;
@@ -455,6 +467,7 @@ var ScanTS = (function(){
   }
   /* Grille lue en tableau, sans les positions des mots. */
   function depuisTableaux(q, opts){
+    jugerGraphie(casesTableau(q.grille, q).map(function(x){ return x.t; }), opts && opts.cycle);
     var o = {horaire:[], recap:lireRecap(q.recap||'', opts)};
     casesTableau(q.grille, q).forEach(function(x){ var p = sansSalle(x.t), d = decoder(p[0], {}, opts && opts.cycle); o.horaire.push({jour:JOURS[x.j], debut:hhmm(x.a), fin:hhmm(x.a+60), classe:d ? d.classe : p[0], salle:p[1], sur:!!d && d.c<0.45}); });
     var mt = /المنجز[\u0629\u0647]\s*:?\D{0,6}(\d{1,2})/.exec(arabe(chiffres(q.recap||''))); if(mt) o.totalHeures = +mt[1];
