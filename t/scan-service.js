@@ -474,6 +474,20 @@ var ScanTS = (function(){
     f.recoupe = f.recoupe && !ecart && !seuls; f.source = 'double lecture'; f.rotation = 0; return f;
   }
 
+  /* Emploi du temps graphique : place de chaque séance (0…1) sur l'axe des heures, pause de midi resserrée. */
+  function modele(horaire){
+    var S = (horaire||[]).map(function(h, i){ return {i:i, j:jour(h.jour), a:heure(h.debut), b:heure(h.fin)}; }), ok = S.filter(function(x){ return x.j>=0 && x.a>=360 && x.b>x.a && x.b<=1320; });
+    var a = 480, b = 720, c = 840, d = 1080, P = 18, t;
+    function des(v){ return ok.some(function(x){ return x.a===v; }); }
+    ok.forEach(function(x){ if(x.a<780){ a = Math.min(a, x.a); b = Math.max(b, Math.min(x.b, 810)); } else { c = Math.min(c, x.a); d = Math.max(d, x.b); } });
+    if(des(510) && !des(480) && a===480){ a = 510; b = Math.max(b, 750); }
+    if(c===840 && ok.some(function(x){ return x.a>=870 && x.a%60===30; }) && !ok.some(function(x){ return x.a>=840 && x.a%60===0; })){ c = 870; d = Math.max(d, 1110); }
+    var T = b-a+d-c+P; function X(m){ return m<=b ? (m-a)/T : (b-a+P+Math.max(m,c)-c)/T; }
+    var H = []; for(t=a;t<b;t+=60) H.push(t); for(t=c;t<d;t+=60) H.push(t);
+    return {jours:JOURS, heures:H.map(function(m){ return {h:hhmm(m), fin:hhmm(m+60), x:X(m), w:X(Math.min(m+60, m<c ? b : d))-X(m)}; }),
+      blocs:ok.map(function(x){ return {i:x.i, j:x.j, x:X(x.a), w:X(x.b)-X(x.a), conflit:ok.some(function(y){ return y.i!==x.i && y.j===x.j && y.a<x.b && y.b>x.a; })}; })};
+  }
+
   function json(txt){
     var q = JSON.parse(txt), r = null;
     if(q.op==='prompt') r = {prompt:PROMPT};
@@ -487,9 +501,10 @@ var ScanTS = (function(){
     else if(q.op==='assembler') r = {dossiers:assembler(q.pages||[])};
     else if(q.op==='fiche') r = {fiche:fiche(q.fiche||{}, q.opts)};
     else if(q.op==='rapprocher') r = {ens:rapprocher(q.fiche, q.ens||[], q.ctx)};
+    else if(q.op==='modele') r = modele(q.horaire);
     else if(q.op==='enregistrer') r = {horaire:enregistrer(q.horaire, q.matiere)};
     return JSON.stringify(r);
   }
-  return {VERSION:VERSION, PROMPT:PROMPT, A_VERIFIER:A_VERIFIER, lire:lire, grouper:grouper, rapprocher:rapprocher, reconnaitre:reconnaitre, assembler:assembler, enregistrer:enregistrer, classe:classe, extraire:extraire, depuisMots:depuisMots, zones:zones, depuisTableaux:depuisTableaux, fusionner:fusionner, json:json};
+  return {VERSION:VERSION, PROMPT:PROMPT, A_VERIFIER:A_VERIFIER, lire:lire, grouper:grouper, rapprocher:rapprocher, reconnaitre:reconnaitre, assembler:assembler, enregistrer:enregistrer, classe:classe, extraire:extraire, depuisMots:depuisMots, zones:zones, depuisTableaux:depuisTableaux, fusionner:fusionner, modele:modele, json:json};
 })();
 if(typeof module!=='undefined' && module.exports) module.exports = ScanTS;
