@@ -76,9 +76,9 @@ fun ControleMotifs(f: JSONObject) {
     val ne = ms.count { it.s("g") == "ecart" }; val nd = ms.count { it.s("g") == "doute" }
     val vol = c.optDouble("volume", 0.0).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString().replace('.', ',') }
     Text((if (v == "conforme") "Conforme au guide" else listOfNotNull(if (ne > 0) "$ne écart(s)" else null, if (nd > 0) "$nd point(s) à vérifier" else null).joinToString(" · ")) +
-        " · $vol h / ${c.optInt("requis")} h" + (if (f.optBoolean("auto")) " · validé par l'application" else "") + if (ms.isNotEmpty()) (if (open) "  ▴" else "  ▾") else "",
+        (if (c.optInt("requis") > 0) " · $vol h / ${c.optInt("requis")} h" else "") + (if (f.optBoolean("auto")) " · validé par l'application" else "") + if (ms.isNotEmpty()) (if (open) "  ▴" else "  ▾") else "",
         color = col, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 4.dp))
-    if (remember(f.toString(), Store.version.intValue) { ControleTS.perime(f) }) Text("L'emploi du temps a changé depuis ce contrôle : relancez-le.", color = Warn, fontSize = 12.5.sp)
+    if (remember(f.toString(), Store.version.intValue) { ControleTS.perime(f) }) Text("L'emploi du temps ou les règles ont changé depuis ce contrôle : relancez-le.", color = Warn, fontSize = 12.5.sp)
     if (open) listOf("ecart", "doute", "info").forEach { g -> ms.filter { it.s("g") == g }.forEach { m ->
         Row(Modifier.padding(bottom = 3.dp)) {
             Text("●", color = when (g) { "ecart" -> Danger; "doute" -> Warn; else -> InkFaint }, fontSize = 9.sp, modifier = Modifier.padding(top = 4.dp, end = 6.dp))

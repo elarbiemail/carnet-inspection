@@ -7,7 +7,7 @@ var ControleTS = (function(){
   var JOURS = ['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche'];
   var JFR = ['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche'];
   var JAR = ['الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد'];
-  var VERSION = 1;
+  var VERSION = 2;
 
   function plain(s){
     s = String(s===null||s===undefined ? '' : s);
@@ -169,8 +169,9 @@ var ControleTS = (function(){
       split.forEach(function(z){ add('doute','deux_seances',14,n+' : deux séances séparées le '+JFR[z]+' (une seule séance par jour prévue).','القسم '+n+': برمجة حصتين منفصلتين في نفس اليوم ('+JAR[z]+')، والمطلوب حصة واحدة في اليوم.'); });
       if(eff===2 && days.length===2 && days[1]-days[0]===1) add('doute','rapproche',15,n+' : les deux séances sont sur deux jours qui se suivent.','القسم '+n+': الحصتان مبرمجتان في يومين متتاليين؛ ينبغي المباعدة بينهما.');
       if(eff>=3 && days.length>=2 && (days[days.length-1]<=2 || days[0]>=3)) add('doute','groupe',10,n+' : séances regroupées en '+(days[0]>=3 ? 'fin' : 'début')+' de semaine.','القسم '+n+': تجميع الحصص في '+(days[0]>=3 ? 'نهاية' : 'بداية')+' الأسبوع.');
-      /* recommandations « autant que possible » */
-      if(/3AC|1BAC|2BAC/.test(I.niveau)){
+      /* recommandations « autant que possible » ; en français, l'examen a lieu en 3e année du collège et en
+         1re année du baccalauréat (pas en 2e année) */
+      if(I.niveau==='3AC' || I.niveau==='1BAC'){
         var tard = c.s.filter(function(x){ return x.b>960; }).length;
         if(tard) add(tard>1 ? 'doute' : 'info','apres16',10,n+' : '+tard+' séance(s) de classe à examen après 16 h.','القسم '+n+' (قسم إشهادي): برمجة '+(tard===1 ? 'حصة' : tard===2 ? 'حصتين' : tard+' حصص')+' بعد الرابعة مساء.');
       }

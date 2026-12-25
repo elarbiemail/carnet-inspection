@@ -1213,10 +1213,10 @@
   function tsControleHtml(f){
     var c = f.controle; if(!c) return '';
     var col = {ecart:'var(--danger,#c0392b)', doute:'var(--warn,#c77d0a)', conforme:'var(--ok,#2e9e5b)', info:'var(--ink-faint)'};
-    var nE = (c.motifs||[]).filter(function(m){ return m.g==='ecart'; }).length, nD = (c.motifs||[]).filter(function(m){ return m.g==='doute'; }).length, vol = String(c.volume).replace('.', ',')+' h / '+c.requis+' h';
+    var nE = (c.motifs||[]).filter(function(m){ return m.g==='ecart'; }).length, nD = (c.motifs||[]).filter(function(m){ return m.g==='doute'; }).length, vol = c.requis ? '· '+String(c.volume).replace('.', ',')+' h / '+c.requis+' h' : '';
     var tete = c.verdict==='conforme' ? 'Conforme au guide' : [nE ? nE+' écart(s)' : '', nD ? nD+' point(s) à vérifier' : ''].filter(Boolean).join(' · ');
-    return '<details class="ts-ctl" style="margin-top:7px;font-size:12.5px;"'+(c.verdict!=='conforme' && (f.statut||'en_attente')==='en_attente' ? ' open' : '')+'><summary style="cursor:pointer;font-weight:600;color:'+col[c.verdict]+';">'+esc(tete)+' <span style="font-weight:400;color:var(--ink-faint);">· '+vol+(f.auto ? ' · validé par l\'application' : '')+'</span></summary>'+
-      (tsPerime(f) ? '<p style="margin:5px 0;color:'+col.doute+';">L\'emploi du temps a changé depuis ce contrôle : relancez-le.</p>' : '')+
+    return '<details class="ts-ctl" style="margin-top:7px;font-size:12.5px;"'+(c.verdict!=='conforme' && (f.statut||'en_attente')==='en_attente' ? ' open' : '')+'><summary style="cursor:pointer;font-weight:600;color:'+col[c.verdict]+';">'+esc(tete)+' <span style="font-weight:400;color:var(--ink-faint);">'+vol+(f.auto ? ' · validé par l\'application' : '')+'</span></summary>'+
+      (tsPerime(f) ? '<p style="margin:5px 0;color:'+col.doute+';">L\'emploi du temps ou les règles ont changé depuis ce contrôle : relancez-le.</p>' : '')+
       '<ul style="margin:6px 0 0;padding-left:16px;line-height:1.5;">'+['ecart','doute','info'].map(function(g){ return (c.motifs||[]).filter(function(m){ return m.g===g; }).map(function(m){
         return '<li style="color:'+col[g]+';"><span style="color:var(--ink-soft);">'+esc(m.fr)+(m.page ? ' <span style="color:var(--ink-faint);">(guide p. '+m.page+')</span>' : '')+'</span></li>'; }).join(''); }).join('')+'</ul></details>';
   }
