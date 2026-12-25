@@ -67,6 +67,7 @@ dependencies {
     implementation("org.jsoup:jsoup:1.17.2")
     // moteur du contrôle des tableaux de service (assets/controle-service.js, commun aux quatre versions)
     implementation("org.mozilla:rhino:1.7.15")
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 }

@@ -38,7 +38,7 @@ object Store {
     fun ensure(ctx: Context) { if (file == null) init(ctx.applicationContext) }
 
     fun init(ctx: Context) {
-        ControleTS.init(ctx)
+        ControleTS.init(ctx); ScanTS.init(ctx)
         val f = File(ctx.filesDir, "carnet.json")
         file = f
         prefs = ctx.getSharedPreferences("carnet", Context.MODE_PRIVATE)

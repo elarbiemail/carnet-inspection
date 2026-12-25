@@ -183,6 +183,7 @@ fun TeacherDetailScreen(id: String) {
             SectionTitle("Emploi du temps (${hor.size} séance(s))")
             CardBox {
                 if (hor.isEmpty()) Text("Aucun horaire enregistré.", color = InkFaint, fontSize = 13.sp)
+                OutlinedButton(onClick = { Nav.push(Scr.Scan(ensId = id, etabId = e.s("etablissementId"))) }) { Text("Scanner le tableau de service") }
                 Ref.JOURS.forEach { j ->
                     val dj = hor.filter { it.s("jour") == j }
                     if (dj.isNotEmpty()) {

@@ -83,6 +83,11 @@ object Ai {
     }
 
     /** Retire la réflexion (<think>…</think>) et les clôtures de code éventuelles. */
+    /** Lecture d'image : Gemini si une clé est enregistrée, sinon le moteur choisi (API ou serveur local « vision »). */
+    fun visionReady(ctx: Context) = key(ctx).isNotBlank() || (provider(ctx) != "device" && ready(ctx))
+    suspend fun vision(ctx: Context, prompt: String, image: ByteArray): String =
+        if (key(ctx).isNotBlank()) withContext(Dispatchers.IO) { gemini(ctx, prompt, image, "image/jpeg") } else generate(ctx, prompt, image)
+
     fun cleanup(s: String): String {
         var t = s.replace(Regex("(?s)<think>.*?</think>"), "")
         if (t.contains("</think>")) t = t.substringAfterLast("</think>")

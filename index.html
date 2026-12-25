@@ -519,6 +519,7 @@
 </style>
 <link rel="stylesheet" href="taches-animations.css">
 <script src="controle-service.js"></script>
+<script src="scan-service.js"></script>
 <link rel="stylesheet" href="theme-futuriste.css">
 <link rel="stylesheet" href="themes-apparence.css">
 </head>
@@ -3514,6 +3515,207 @@
     if(!geminiApiKey()){ toast(geminiErrorMessage({code:'not_configured'})); return; }
     $('fileEnsFicheInput').click();
   }
+  /* ================= Scanner un tableau de service =================
+     Photo, scan ou PDF → page redressée (perspective, sens, ombres) → lecture par Gemini → scan-service.js
+     (données propres, recoupées avec le récapitulatif) → relecture par l'inspecteur → emploi du temps + contrôle.
+     Ouvert depuis la tâche de validation, la fiche enseignant(e) ou la fiche établissement. */
+  function scanOuvrir(ctx){
+    if(typeof ScanTS==='undefined'){ toast('Lecture indisponible : rechargez la page.'); return; }
+    state.scan = { ctx: ctx||{}, pages:[], dossiers:[], sel:0, busy:false, etat:'', recadre:null };
+    pushModal({type:'scan'});
+  }
+  function scanEns(id){ return state.enseignants.find(function(x){ return x.id===id; }) || (state.draftRecord && state.draftRecord.id===id ? state.draftRecord : null); }
+  function scanEtabId(){ var c = state.scan.ctx, e = c.ensId ? scanEns(c.ensId) : null; return c.etabId || (e ? e.etablissementId : '') || ''; }
+  function scanCycle(ensId){ var e = ensId ? scanEns(ensId) : null, et = state.etablissements.find(function(x){ return x.id===((e && e.etablissementId) || scanEtabId()); }) || {}; return et.cycle==='college' || et.cycle==='qualifiant' ? et.cycle : (e && /^(college|qualifiant)$/.test(e.cycleEns||'')) ? e.cycleEns : ''; }
+  function scanCanvas(w, h){ var c = document.createElement('canvas'); c.width = Math.max(1,Math.round(w)); c.height = Math.max(1,Math.round(h)); return c; }
+  /* Coins de la feuille : plus grande zone claire de la photo. null si l'image est déjà un scan. */
+  function scanCoins(src){
+    var k = 220/Math.max(src.width, src.height), c = scanCanvas(src.width*k, src.height*k), x = c.getContext('2d', {willReadFrequently:true}); x.drawImage(src, 0, 0, c.width, c.height);
+    var d = x.getImageData(0,0,c.width,c.height).data, n = c.width*c.height, L = new Uint8Array(n), H = new Array(256).fill(0), i;
+    for(i=0;i<n;i++){ L[i] = (d[i*4]*3+d[i*4+1]*6+d[i*4+2])/10; H[L[i]]++; }
+    var tot = 0, sb = 0, wb = 0, mx = 0, seuil = 128; for(i=0;i<256;i++) tot += i*H[i];
+    for(i=0;i<256;i++){ wb += H[i]; if(!wb) continue; var wf = n-wb; if(!wf) break; sb += i*H[i]; var m = sb/wb-(tot-sb)/wf, v = wb*wf*m*m; if(v>mx){ mx = v; seuil = i; } }
+    /* zone claire reliée au centre */
+    var vu = new Uint8Array(n), pile = [], W = c.width, Hh = c.height, aire = 0, ex = [[1e9,0,0],[-1e9,0,0],[-1e9,0,0],[1e9,0,0]];
+    for(var a=-20;a<=20;a+=5) for(var b=-20;b<=20;b+=5){ var p0 = (Math.round(Hh/2)+b)*W+Math.round(W/2)+a; if(p0>=0 && p0<n && L[p0]>seuil && !vu[p0]){ vu[p0] = 1; pile.push(p0); } }
+    while(pile.length){ var p = pile.pop(), px = p%W, py = (p-px)/W; aire++; var s1 = px+py, s2 = px-py;
+      if(s1<ex[0][0]) ex[0] = [s1,px,py]; if(s2>ex[1][0]) ex[1] = [s2,px,py]; if(s1>ex[2][0]) ex[2] = [s1,px,py]; if(s2<ex[3][0]) ex[3] = [s2,px,py];
+      [px>0?p-1:-1, px<W-1?p+1:-1, py>0?p-W:-1, py<Hh-1?p+W:-1].forEach(function(q){ if(q>=0 && !vu[q] && L[q]>seuil){ vu[q] = 1; pile.push(q); } }); }
+    var Q = ex.map(function(e){ return [e[1]/W, e[2]/Hh]; }), A = 0; for(i=0;i<4;i++){ var u = Q[i], w2 = Q[(i+1)%4]; A += u[0]*w2[1]-w2[0]*u[1]; } A = Math.abs(A)/2;
+    return A>0.28 && A<0.94 && aire/n>A*0.6 ? Q : null;
+  }
+  /* Perspective : quatre coins → page droite. */
+  function scanRedresse(src, Q){
+    var W = src.width, H = src.height, P = Q.map(function(p){ return [p[0]*W, p[1]*H]; });
+    function d(a,b){ return Math.hypot(P[a][0]-P[b][0], P[a][1]-P[b][1]); }
+    var w = Math.max(d(0,1), d(3,2)), h = Math.max(d(0,3), d(1,2)), k = Math.min(1, 2300/Math.max(w,h)); w = Math.round(w*k); h = Math.round(h*k);
+    var x0 = P[0][0], y0 = P[0][1], x1 = P[1][0], y1 = P[1][1], x2 = P[2][0], y2 = P[2][1], x3 = P[3][0], y3 = P[3][1];
+    var dx1 = x1-x2, dx2 = x3-x2, sx = x0-x1+x2-x3, dy1 = y1-y2, dy2 = y3-y2, sy = y0-y1+y2-y3, det = dx1*dy2-dx2*dy1, g = (sx*dy2-dx2*sy)/det, hh = (dx1*sy-sx*dy1)/det;
+    var a = x1-x0+g*x1, b = x3-x0+hh*x3, dd = y1-y0+g*y1, e = y3-y0+hh*y3;
+    var s = src.getContext('2d', {willReadFrequently:true}).getImageData(0,0,W,H), S = new Uint32Array(s.data.buffer), o = scanCanvas(w,h), ox = o.getContext('2d'), od = ox.createImageData(w,h), O = new Uint32Array(od.data.buffer), sd = s.data, dd8 = od.data;
+    for(var j=0;j<h;j++){ var v = j/h; for(var i=0;i<w;i++){ var u = i/w, z = g*u+hh*v+1, X = (a*u+b*v+x0)/z, Y = (dd*u+e*v+y0)/z, xi = X|0, yi = Y|0, q = (j*w+i)*4;
+      if(xi<0 || yi<0 || xi>=W-1 || yi>=H-1){ dd8[q] = dd8[q+1] = dd8[q+2] = dd8[q+3] = 255; continue; }
+      var fx = X-xi, fy = Y-yi, p = (yi*W+xi)*4, r = p+W*4; for(var c=0;c<3;c++) dd8[q+c] = (sd[p+c]*(1-fx)+sd[p+4+c]*fx)*(1-fy)+(sd[r+c]*(1-fx)+sd[r+4+c]*fx)*fy; dd8[q+3] = 255; } }
+    ox.putImageData(od,0,0); return o;
+  }
+  /* Ombres et papier gris : chaque point est divisé par la clarté du papier autour de lui. */
+  function scanEclaire(c){
+    var w = c.width, h = c.height, pw = Math.max(8,Math.round(w/45)), ph = Math.max(8,Math.round(h/45)), f = scanCanvas(pw,ph), fx = f.getContext('2d', {willReadFrequently:true}); fx.imageSmoothingQuality = 'high'; fx.drawImage(c,0,0,pw,ph);
+    /* clarté du papier : maximum local, adouci */
+    var q = fx.getImageData(0,0,pw,ph), g = new Float32Array(pw*ph), m = new Float32Array(pw*ph), i, x, y; for(i=0;i<pw*ph;i++) g[i] = (q.data[i*4]*3+q.data[i*4+1]*6+q.data[i*4+2])/10;
+    for(y=0;y<ph;y++) for(x=0;x<pw;x++){ var b = 0; for(var dy=-2;dy<=2;dy++) for(var dx=-2;dx<=2;dx++){ var yy = y+dy, xx = x+dx; if(yy>=0 && xx>=0 && yy<ph && xx<pw && g[yy*pw+xx]>b) b = g[yy*pw+xx]; } m[y*pw+x] = b; }
+    for(i=0;i<pw*ph;i++){ q.data[i*4] = q.data[i*4+1] = q.data[i*4+2] = Math.max(60, m[i]); q.data[i*4+3] = 255; } fx.putImageData(q,0,0);
+    var F = scanCanvas(w,h), Fx = F.getContext('2d', {willReadFrequently:true}); Fx.imageSmoothingEnabled = true; Fx.imageSmoothingQuality = 'high'; Fx.drawImage(f,0,0,w,h);
+    var fd = Fx.getImageData(0,0,w,h).data, cx = c.getContext('2d', {willReadFrequently:true}), D = cx.getImageData(0,0,w,h), dt = D.data;
+    for(i=0;i<dt.length;i+=4){ var bg = fd[i]; for(x=0;x<3;x++){ var v = dt[i+x]*250/bg; v = (v-128)*1.18+128; dt[i+x] = v>235 ? 255 : v<0 ? 0 : v; } }
+    cx.putImageData(D,0,0); return c;
+  }
+  function scanTraite(p){
+    var c = p.coins ? scanRedresse(p.src, p.coins) : p.src, r = ((p.rot%360)+360)%360, w = c.width, h = c.height, o = scanCanvas(r%180 ? h : w, r%180 ? w : h), x = o.getContext('2d', {willReadFrequently:true});
+    x.translate(o.width/2, o.height/2); x.rotate(r*Math.PI/180); x.drawImage(c, -w/2, -h/2); x.setTransform(1,0,0,1,0,0);
+    if(p.net) scanEclaire(o);
+    p.img = o.toDataURL('image/jpeg', 0.86); return p;
+  }
+  function scanPage(canvas, nom, extra){ var q = scanCoins(canvas); return scanTraite(Object.assign({ id:uid(), src:canvas, rot:0, coins:q, net:true, img:'', source:nom, ensId:'', deja:false, fiche:null }, extra||{})); }
+  function scanFichier(file, extra){
+    var nom = file.name || 'photo';
+    if(/pdf/.test(file.type) || /\.pdf$/i.test(nom)) return Promise.all([ensurePdfJs(), file.arrayBuffer()]).then(function(r){ return r[0].getDocument({data:r[1]}).promise; }).then(function(doc){
+      var l = [], p = Promise.resolve(); for(var i=1;i<=Math.min(doc.numPages,60);i++) (function(n){ p = p.then(function(){ return doc.getPage(n); }).then(function(pg){ var b = pg.getViewport({scale:1}), v = pg.getViewport({scale:2300/Math.max(b.width,b.height)}), c = scanCanvas(v.width,v.height), x = c.getContext('2d', {willReadFrequently:true}); x.fillStyle = '#fff'; x.fillRect(0,0,c.width,c.height); return pg.render({canvasContext:x, viewport:v}).promise.then(function(){ l.push(scanPage(c, nom, extra)); }); }); })(i);
+      return p.then(function(){ return l; }); });
+    return createImageBitmap(file, {imageOrientation:'from-image'}).then(function(b){ var k = Math.min(1, 3000/Math.max(b.width,b.height)), c = scanCanvas(b.width*k, b.height*k); c.getContext('2d', {willReadFrequently:true}).drawImage(b,0,0,c.width,c.height); return [scanPage(c, nom, extra)]; });
+  }
+  function scanAjouter(files, extra){
+    var S = state.scan, l = Array.prototype.slice.call(files||[]); if(!S || !l.length) return Promise.resolve();
+    S.busy = true; S.etat = 'Préparation des pages…'; render();
+    return l.reduce(function(p, f){ return p.then(function(){ return scanFichier(f, extra).then(function(pg){ S.pages = S.pages.concat(pg); }).catch(function(e){ console.warn('scan', e); toast('« '+(f.name||'image')+' » ne peut pas être ouvert.'); }); }); }, Promise.resolve())
+      .then(function(){ S.busy = false; S.etat = ''; if(state.scan===S) render(); });
+  }
+  /* Feuilles personnelles déjà jointes */
+  function scanJointes(sans){ var c = state.scan.ctx, et = scanEtabId(); return state.enseignants.filter(function(e){ return (c.ensId ? e.id===c.ensId : et && e.etablissementId===et) && (!sans || !(e.horaire||[]).length); }).map(function(e){ var a = (e.attachments||[]).filter(function(x){ return x.kind==='feuille_personnelle'; }).pop(); return a ? {e:e, a:a} : null; }).filter(Boolean); }
+  function scanAjouterJointes(sans){
+    var S = state.scan, l = scanJointes(sans), manque = 0; S.busy = true; S.etat = 'Ouverture des feuilles jointes…'; render();
+    l.reduce(function(p, x){ return p.then(function(){ return pjReadLocal(x.a.id).then(function(f){ return f || (x.a.driveFileId && state.mcpReady ? driveFetch(DRIVE_FILES_API+'/'+x.a.driveFileId+'?alt=media').then(function(r){ return r.blob(); }) : null); }).catch(function(){ return null; }).then(function(b){ if(!b){ manque++; return; } return scanAjouter([new File([b], x.a.titre||'feuille.pdf', {type:x.a.type||b.type})], {ensId:x.e.id, deja:true}); }); }); }, Promise.resolve())
+      .then(function(){ S.busy = false; if(manque) toast(manque+' feuille(s) indisponible(s) sur cet appareil : connectez Google Drive.'); render(); });
+  }
+  function scanLire(){
+    var S = state.scan; if(!S.pages.length) return;
+    if(!geminiApiKey()){ S.etat = 'Pour la lecture automatique, ajoutez votre clé Gemini (Réglages → Assistant IA). Vous pouvez saisir les séances à la main en regardant l\'image.'; scanAssembler(); render(); return; }
+    S.busy = true; S.stop = false; S.dossiers = []; var arret = null, liste = scanListe(), n = S.pages.length;
+    function lire(p, fois){
+      var cyc = scanCycle(p.ensId||S.ctx.ensId);
+      return geminiGenerate(ScanTS.PROMPT, 1, {inlineData:{mimeType:'image/jpeg', data:p.img.split(',')[1]}}).then(function(t){
+        var f = ScanTS.lire(t, {cycle:cyc})[0] || ScanTS.lire('{}')[0];
+        if(f.rotation && !fois){ p.rot += f.rotation; scanTraite(p); render(); return lire(p, 1); }
+        p.fiche = f;
+        var q = p.ensId ? {id:p.ensId, sur:true} : ScanTS.rapprocher(f, liste, {etablissementId:scanEtabId()}) || ScanTS.reconnaitre([f.nom, f.nomAr, f.ppr, p.source.replace(/\.[a-z]+$/i,'')], liste, {etablissementId:scanEtabId()});
+        p.qui = q || {id:'', sur:false};
+      });
+    }
+    S.pages.reduce(function(pr, p, i){ return pr.then(function(){ if(arret || S.stop || p.fiche) return; S.etat = 'Lecture de la page '+(i+1)+' sur '+n+'…'; if(state.scan===S) render(); return lire(p, 0).catch(function(e){ arret = e; }); }); }, Promise.resolve()).then(function(){
+      S.busy = false; S.etat = arret ? geminiErrorMessage(arret)+' Les pages non lues restent à lire ou à saisir.' : ''; scanAssembler(); if(state.scan===S) render();
+    });
+  }
+  function scanListe(){ return state.enseignants.map(function(e){ return {id:e.id, nom:e.nom, nomFr:e.nomFr, nomAr:e.nomAr, ppr:e.ppr, etablissementId:e.etablissementId}; }); }
+  function scanDossier(f, ensId, sur, page, pages){ return { ensId:ensId||'', sur:!!sur, page:page, pages:pages||[], fiche:f, lignes:(f && f.horaire || []).map(function(h){ return Object.assign({}, h, {classe:h.classe==='Classe ?' ? '' : h.classe}); }), alertes:(f && f.alertes || []).slice(), recoupe:!!(f && f.recoupe), ok:false }; }
+  function scanAssembler(){
+    var S = state.scan, un = S.ctx.ensId;
+    S.dossiers = ScanTS.assembler(S.pages.map(function(p){ return {grille:!!(p.fiche && p.fiche.horaire.length), id:(p.qui && p.qui.id) || p.ensId || '', sur:!!(p.qui && p.qui.sur), source:p.source}; })).map(function(d){
+      var f = S.pages[d.page].fiche, x = scanDossier(f, un||d.id, un||d.sur, d.page, d.pages);
+      if(un && d.id && d.id!==un && d.sur) x.alertes.unshift('Cette feuille semble être celle de '+ensName(d.id)+'.');
+      if(f && !x.lignes.length) x.alertes.push('Aucun emploi du temps lu sur cette page.'); return x; });
+    S.sel = 0;
+  }
+  function scanImporterJSON(file){
+    var S = state.scan; file.text().then(function(t){ var liste = scanListe();
+      ScanTS.lire(t, {cycle:scanCycle(S.ctx.ensId)}).filter(function(f){ return f.horaire.length; }).forEach(function(f){ var q = ScanTS.rapprocher(f, liste, {etablissementId:scanEtabId()}) || {}; S.dossiers.push(scanDossier(f, S.ctx.ensId||q.id, S.ctx.ensId||q.sur, null, [])); });
+      if(!S.dossiers.length) toast('Aucun emploi du temps dans ce fichier JSON.'); render(); });
+  }
+  function scanEnregistrer(d){
+    var S = state.scan, e = scanEns(d.ensId); if(!e) return;
+    if((e.horaire||[]).length && !d.ok && !confirm('Remplacer l\'emploi du temps déjà enregistré de '+e.nom+' ('+e.horaire.length+' séance(s)) par celui du scan ?')) return;
+    var hor = ScanTS.enregistrer(d.lignes, e.matiere||''), cur = state.enseignants.find(function(x){ return x.id===e.id; });
+    if(cur) recordSet('enseignant', Object.assign({}, cur, {horaire:hor}));
+    if(state.draftRecord && state.draftRecord.id===e.id) state.draftRecord.horaire = JSON.parse(JSON.stringify(hor));
+    state.modalStack.forEach(function(m){ if(m.savedDraft && m.savedDraft.id===e.id) m.savedDraft.horaire = JSON.parse(JSON.stringify(hor)); });
+    var neuves = d.pages.map(function(i){ return S.pages[i]; }).filter(function(p){ return p && !p.deja; });
+    if(S.joindre!==false && !d.ok && neuves.length && cur){ var base = [e.ppr, e.nom].filter(Boolean).join('_').replace(/[^A-Za-zÀ-ÿ\u0600-\u06ff0-9]+/g,'_')+'_feuille_personnelle';
+      neuves.reduce(function(pr, p, i){ return pr.then(function(){ return fetch(p.img).then(function(r){ return r.blob(); }).then(function(b){ p.deja = true; return ensAttachFeuille(e.id, new File([b], base+(neuves.length>1 ? '_'+(i+1) : '')+'.jpg', {type:'image/jpeg'})); }); }); }, Promise.resolve()).catch(function(x){ console.warn('scan pj', x); }); }
+    var t = S.ctx.taskId ? state.tasks.find(function(x){ return x.id===S.ctx.taskId; }) : null, f;
+    if(t){ t.feuilles = t.feuilles||[]; f = t.feuilles.find(function(x){ return x.enseignantId===e.id; }); if(!f){ f = tsFeuilleFromEns(e); t.feuilles.push(f); } tsControler(t, [f]); tsSaveTask(t); }
+    else { f = tsFeuilleFromEns(cur||Object.assign({}, e, {horaire:hor})); if(cur) tsControler({feuilles:[f]}, [f]); }
+    d.ok = true; d.verdict = f; toast('Emploi du temps de '+e.nom+' enregistré.'); render();
+  }
+  function scanJSON(d){ var e = scanEns(d.ensId)||{}, f = d.fiche||{}; return JSON.stringify({nom:e.nom||f.nom||'', nomAr:e.nomAr||f.nomAr||'', ppr:e.ppr||f.ppr||'', matiere:e.matiere||f.matiere||'', recap:f.recap||[], totalHeures:f.total||0, horaire:d.lignes.map(function(l){ return {jour:l.jour, debut:l.debut, fin:l.fin, classe:l.classe, salle:l.salle||'', sur:l.sur!==false}; })}, null, 2); }
+  function scanModalHtml(idx){
+    var S = state.scan; if(!S) return '';
+    var inp = 'border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 7px;min-width:0;', h = '<div class="overlay" style="z-index:'+(50+idx)+'"><div class="sheet" role="dialog" aria-modal="true" style="max-width:860px;">'+
+      '<div class="sheet-head"><h2>Scanner un tableau de service</h2><button class="icon-btn" data-close-modal="1" aria-label="Fermer">'+ICONS.close+'</button></div>';
+    if(S.recadre!==null && S.pages[S.recadre]){ var pr = S.pages[S.recadre], Q = pr.coins || [[0.03,0.03],[0.97,0.03],[0.97,0.97],[0.03,0.97]];
+      return h+'<p style="font-size:12.5px;margin:0 0 8px;">Placez les quatre points sur les coins de la feuille.</p><div id="scanZone" style="position:relative;touch-action:none;user-select:none;max-width:520px;margin:0 auto;"><img src="'+scanVignette(pr)+'" alt="" style="width:100%;display:block;border-radius:8px;" draggable="false"><svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"><polygon id="scanPoly" points="'+Q.map(function(p){ return p[0]*100+','+p[1]*100; }).join(' ')+'" fill="rgba(47,110,210,.16)" stroke="#2f6ed2" stroke-width=".6"/></svg>'+
+        Q.map(function(p,i){ return '<div data-coin="'+i+'" style="position:absolute;left:'+p[0]*100+'%;top:'+p[1]*100+'%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:3px solid #2f6ed2;background:rgba(255,255,255,.55);cursor:grab;"></div>'; }).join('')+'</div>'+
+        '<div class="btn-row" style="margin-top:10px;"><button class="btn ghost" id="scanSansCadre" type="button">Page entière</button><button class="btn primary" id="scanCadreOk" type="button">Appliquer</button></div></div></div>'; }
+    var tous = scanJointes(false).length, sans = scanJointes(true).length, dis = S.busy ? ' disabled' : '';
+    h += '<div class="setup-actions" style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px;"><button class="btn primary sm" id="scanCam" type="button"'+dis+'>Photographier</button><button class="btn ghost sm" id="scanFic" type="button"'+dis+'>'+ICONS.upload+' Images ou PDF</button>'+
+      (sans ? '<button class="btn ghost sm" id="scanPjSans" type="button"'+dis+'>Feuilles jointes sans emploi du temps ('+sans+')</button>' : '')+(tous && tous!==sans ? '<button class="btn ghost sm" id="scanPj" type="button"'+dis+'>'+(S.ctx.ensId ? 'Feuille déjà jointe' : 'Toutes les feuilles jointes ('+tous+')')+'</button>' : '')+
+      '<button class="btn ghost sm" id="scanJs" type="button"'+dis+'>Importer un JSON</button></div>'+
+      '<input type="file" id="scanFileCam" accept="image/*" capture="environment" hidden><input type="file" id="scanFileFic" accept="image/*,application/pdf" multiple hidden><input type="file" id="scanFileJs" accept=".json,application/json" hidden>';
+    if(S.etat) h += '<div class="banner" style="margin-bottom:10px;">'+esc(S.etat)+(S.busy ? ' <button class="btn ghost sm" id="scanStop" type="button">Arrêter</button>' : '')+'</div>';
+    if(S.pages.length){
+      h += '<div style="display:flex;gap:10px;overflow-x:auto;padding-bottom:8px;">'+S.pages.map(function(p,i){ return '<div style="flex:0 0 118px;text-align:center;"><img src="'+p.img+'" alt="Page '+(i+1)+'" style="width:118px;height:156px;object-fit:contain;border:1px solid var(--line);border-radius:7px;background:#fff;"><div style="display:flex;justify-content:center;gap:2px;"><button class="btn ghost sm" data-scrot="'+i+'" type="button" title="Tourner"'+dis+'>↻</button><button class="btn ghost sm" data-sccad="'+i+'" type="button" title="Recadrer"'+dis+'>⌗</button><button class="btn ghost sm" data-scrm="'+i+'" type="button" title="Retirer"'+dis+'>✕</button></div></div>'; }).join('')+'</div>'+
+        (S.dossiers.length && S.pages.every(function(p){ return p.fiche; }) ? '' : '<div class="btn-row"><button class="btn primary" id="scanLire" type="button"'+dis+'>'+(S.dossiers.length ? 'Lire les pages non lues' : 'Lire '+(S.pages.length>1 ? 'les '+S.pages.length+' pages' : 'la page'))+'</button></div>');
+    } else if(!S.dossiers.length) h += '<div class="empty">Photographiez ou choisissez les feuilles personnelles. Plusieurs feuilles, recto et verso, sont acceptées ; chaque page est redressée, lue et rattachée à l\'enseignant(e). Rien n\'est enregistré avant votre relecture.</div>';
+    if(S.dossiers.length){
+      if(S.dossiers.length>1) h += '<div class="seg" style="flex-wrap:wrap;margin-top:12px;">'+S.dossiers.map(function(d,i){ var e = scanEns(d.ensId); return '<button type="button" data-scsel="'+i+'" aria-pressed="'+(i===S.sel)+'">'+(d.ok ? '✓ ' : '')+esc(e ? e.nom : 'Feuille '+(i+1))+'</button>'; }).join('')+'</div>';
+      var d = S.dossiers[S.sel] || S.dossiers[0], e = scanEns(d.ensId), pg = d.page!==null ? S.pages[d.page] : null, aV = d.lignes.filter(function(l){ return l.sur===false; }).length;
+      h += '<div class="crit-card" style="margin-top:12px;"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><b style="flex:1;">'+(e ? esc(e.nom)+(e.ppr ? ' <span style="font-weight:400;color:var(--ink-faint);">· PPR '+esc(e.ppr)+'</span>' : '') : 'Enseignant(e) à choisir')+(e && !d.sur ? ' <span style="color:var(--warn,#c77d0a);font-size:12px;">à confirmer</span>' : '')+'</b>'+(S.ctx.ensId ? '' : '<button class="btn ghost sm" id="scanQui" type="button">'+(e ? 'Changer' : 'Choisir')+'</button>')+'</div>';
+      if(d.recoupe) h += '<p style="color:var(--ok,#2e9e5b);font-size:12.5px;margin:6px 0;">La grille correspond au récapitulatif de la fiche.</p>';
+      h += d.alertes.map(function(a){ return '<p style="color:var(--warn,#c77d0a);font-size:12.5px;margin:4px 0;">⚠ '+esc(a)+'</p>'; }).join('');
+      if(pg) h += '<div style="overflow:auto;max-height:46vh;border:1px solid var(--line);border-radius:8px;margin:8px 0;background:#fff;" id="scanVue"><img src="'+pg.img+'" id="scanImg" alt="Page scannée" style="width:'+(S.zoom ? '210%' : '100%')+';max-width:none;display:block;cursor:zoom-in;"></div>';
+      var noms = d.lignes.map(function(l){ return l.classe; }).filter(function(c, i, a){ return c && a.indexOf(c)===i; }).sort();
+      if(noms.length) h += '<div style="font-size:12px;font-weight:600;margin:8px 0 5px;">Classes lues — une écriture corrigée ici change dans toutes ses séances</div><div style="display:flex;flex-wrap:wrap;gap:6px;">'+noms.map(function(c){ return '<label style="display:flex;align-items:center;gap:4px;font-size:11.5px;color:var(--ink-faint);"><input type="text" data-sccl="'+esc(c)+'" value="'+esc(c)+'" style="'+inp+'width:118px;">×'+d.lignes.filter(function(l){ return l.classe===c; }).length+'</label>'; }).join('')+'</div>';
+      h += '<div style="display:flex;align-items:center;gap:8px;margin:12px 0 6px;"><b style="flex:1;font-size:13px;">Séances ('+d.lignes.length+') <span style="font-weight:400;color:'+(aV ? 'var(--warn,#c77d0a)' : 'var(--ok,#2e9e5b)')+';">'+(aV ? aV+' à vérifier' : 'tout est vérifié')+'</span></b>'+(aV ? '<button class="btn ghost sm" id="scanTout" type="button">J\'ai tout vérifié</button>' : '')+'</div>';
+      h += d.lignes.map(function(l,i){ return '<div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line);"><button type="button" data-scok="'+i+'" title="'+(l.sur===false ? 'À vérifier' : 'Vérifié')+'" style="border:0;background:none;font-size:17px;width:28px;color:'+(l.sur===false ? 'var(--warn,#c77d0a)' : 'var(--ok,#2e9e5b)')+';">'+(l.sur===false ? '⚠' : '✓')+'</button>'+
+        '<select data-sc="jour" data-i="'+i+'" style="'+inp+'flex:1 1 92px;">'+JOURS.map(function(j){ return '<option'+(l.jour===j ? ' selected' : '')+'>'+j+'</option>'; }).join('')+'</select><input type="time" data-sc="debut" data-i="'+i+'" value="'+esc(l.debut)+'" style="'+inp+'width:104px;font-size:13px;"><input type="time" data-sc="fin" data-i="'+i+'" value="'+esc(l.fin)+'" style="'+inp+'width:104px;font-size:13px;">'+
+        '<input type="text" data-sc="classe" data-i="'+i+'" value="'+esc(l.classe)+'" placeholder="Classe" style="'+inp+'flex:2 1 110px;"><input type="text" data-sc="salle" data-i="'+i+'" value="'+esc(l.salle||'')+'" placeholder="Salle" style="'+inp+'flex:1 1 56px;"><button class="rm" data-scdel="'+i+'" type="button">'+ICONS.trash+'</button></div>'; }).join('');
+      h += '<button class="addline" id="scanPlus" type="button">'+ICONS.plus+' Ajouter une séance</button>';
+      if(pg && !pg.deja) h += '<label style="display:flex;gap:8px;font-size:12.5px;margin-top:8px;"><input type="checkbox" id="scanJoindre"'+(S.joindre!==false ? ' checked' : '')+'> Joindre le scan à la fiche</label>';
+      if(aV) h += '<p style="font-size:11.5px;color:var(--ink-faint);margin:6px 0 0;">Les séances non confirmées porteront « à vérifier » et resteront en attente au contrôle.</p>';
+      if(d.verdict) h += '<div style="margin-top:10px;"><b style="font-size:13px;">Contrôle</b>'+(tsControleHtml(d.verdict)||'')+'</div>';
+      h += '<div class="btn-row" style="margin-top:12px;"><button class="btn ghost" id="scanCopie" type="button">Copier le JSON</button><button class="btn primary" id="scanSave" type="button"'+(e && d.lignes.length && !S.busy ? '' : ' disabled')+'>'+(d.ok ? 'Enregistrer de nouveau' : 'Enregistrer et contrôler')+'</button></div></div>';
+    }
+    return h+'</div></div>';
+  }
+  function scanVignette(p){ var k = Math.min(1, 900/Math.max(p.src.width,p.src.height)), c = scanCanvas(p.src.width*k, p.src.height*k); c.getContext('2d').drawImage(p.src,0,0,c.width,c.height); return c.toDataURL('image/jpeg',0.8); }
+  function scanWire(){
+    var S = state.scan, top = state.modalStack[state.modalStack.length-1]; if(!S || !top || top.type!=='scan') return;
+    function on(id, f){ var b = $(id); if(b) b.onclick = f; } function all(a, f){ document.querySelectorAll('['+a+']').forEach(function(el){ f(el, el.getAttribute(a)); }); }
+    var z = $('scanZone');
+    if(z){ var p = S.pages[S.recadre], Q = (p.coins || [[0.03,0.03],[0.97,0.03],[0.97,0.97],[0.03,0.97]]).map(function(q){ return q.slice(); });
+      all('data-coin', function(el, i){ el.onpointerdown = function(ev){ ev.preventDefault(); el.setPointerCapture(ev.pointerId); el.onpointermove = function(m){ var r = z.getBoundingClientRect(); Q[+i] = [Math.max(0,Math.min(1,(m.clientX-r.left)/r.width)), Math.max(0,Math.min(1,(m.clientY-r.top)/r.height))]; el.style.left = Q[+i][0]*100+'%'; el.style.top = Q[+i][1]*100+'%'; $('scanPoly').setAttribute('points', Q.map(function(q){ return q[0]*100+','+q[1]*100; }).join(' ')); }; }; el.onpointerup = el.onpointercancel = function(){ el.onpointermove = null; }; });
+      on('scanSansCadre', function(){ p.coins = null; p.fiche = null; scanTraite(p); S.recadre = null; render(); });
+      on('scanCadreOk', function(){ p.coins = Q; p.fiche = null; scanTraite(p); S.recadre = null; render(); }); return; }
+    [['scanCam','scanFileCam'],['scanFic','scanFileFic'],['scanJs','scanFileJs']].forEach(function(x){ on(x[0], function(){ $(x[1]).click(); }); });
+    ['scanFileCam','scanFileFic'].forEach(function(x){ var f = $(x); if(f) f.onchange = function(){ scanAjouter(Array.prototype.slice.call(f.files)); }; });
+    var fj = $('scanFileJs'); if(fj) fj.onchange = function(){ if(fj.files[0]) scanImporterJSON(fj.files[0]); };
+    on('scanPjSans', function(){ scanAjouterJointes(true); }); on('scanPj', function(){ scanAjouterJointes(false); }); on('scanLire', scanLire); on('scanStop', function(){ S.stop = true; S.etat = 'Arrêt après la page en cours…'; render(); });
+    all('data-scrot', function(el, i){ el.onclick = function(){ S.pages[i].rot += 90; S.pages[i].fiche = null; scanTraite(S.pages[i]); render(); }; });
+    all('data-sccad', function(el, i){ el.onclick = function(){ S.recadre = +i; render(); }; });
+    all('data-scrm', function(el, i){ el.onclick = function(){ S.pages.splice(+i,1); S.dossiers = []; if(S.pages.some(function(p){ return p.fiche; })) scanAssembler(); render(); }; });
+    all('data-scsel', function(el, i){ el.onclick = function(){ S.sel = +i; render(); }; });
+    var d = S.dossiers[S.sel]; if(!d) return;
+    on('scanQui', function(){ openEnsPicker({ etabId:scanEtabId(), title:'À qui est cette feuille ?', onPick:function(e){ d.ensId = e.id; d.sur = true; } }); });
+    var im = $('scanImg'); if(im) im.onclick = function(){ S.zoom = !S.zoom; im.style.width = S.zoom ? '210%' : '100%'; };
+    all('data-sccl', function(el, c){ el.onchange = function(){ var v = el.value.trim(); if(!v || v===c) return; d.lignes.forEach(function(l){ if(l.classe===c) l.classe = v; }); render(); }; });
+    all('data-sc', function(el, k){ el.onchange = function(){ var l = d.lignes[+el.getAttribute('data-i')]; if(l){ l[k] = el.value; if(k==='classe') l.sur = true; } }; });
+    all('data-scok', function(el, i){ el.onclick = function(){ d.lignes[+i].sur = d.lignes[+i].sur===false; render(); }; });
+    all('data-scdel', function(el, i){ el.onclick = function(){ d.lignes.splice(+i,1); render(); }; });
+    on('scanTout', function(){ d.lignes.forEach(function(l){ if(l.classe) l.sur = true; }); render(); });
+    on('scanPlus', function(){ var l = d.lignes[d.lignes.length-1]; d.lignes.push({jour:l ? l.jour : 'Lundi', debut:l ? l.fin : '08:00', fin:'', classe:'', salle:l ? l.salle : '', sur:true}); render(); });
+    var cj = $('scanJoindre'); if(cj) cj.onchange = function(){ S.joindre = cj.checked; };
+    on('scanCopie', function(){ copyTextToClipboard(scanJSON(d)).then(function(){ toast('JSON copié.'); }); });
+    on('scanSave', function(){ scanEnregistrer(d); });
+  }
+
   /* Copie presse-papiers avec repli si l'API Clipboard est indisponible (contexte non sécurisé, vieux
      navigateur…) : une zone de texte temporaire sélectionnée puis execCommand('copy'). */
   function copyTextToClipboard(text){
@@ -9875,6 +10077,7 @@
       if(m.type==='taskdetail') return taskDetailModalHtml(idx, m);
       if(m.type==='settings') return settingsModalHtml(idx, m);
       if(m.type==='picker') return pickerModalHtml(idx, m);
+      if(m.type==='scan') return scanModalHtml(idx);
       if(m.type==='ensPicker') return state.ensPick ? ensPickerModalHtml(idx) : '';
       if(m.type==='remarquesPicker') return remarquesPickerModalHtml(idx);
       if(m.type==='enseignant') return enseignantModalHtml(idx);
@@ -10112,7 +10315,7 @@
     var missing = state.enseignants.filter(function(e){ return e.etablissementId===t.etablissementId && !fs.some(function(f){ return f.enseignantId===e.id; }); }).length;
     var html = '<div class="section-label">Feuilles personnelles — tableaux de service ('+fs.length+')</div>'+
       '<p style="font-size:12.5px;margin:0 0 8px;"><b style="color:var(--ok,#2e9e5b);">'+n('validee')+' validée(s)</b> · <b style="color:var(--danger,#c0392b);">'+n('non_validee')+' non validée(s)</b> · '+n('en_attente')+' en attente</p>'+
-      (tsEtabId(t) || fs.length ? '<div style="margin:0 0 10px;"><button class="btn primary sm" id="btnTsControle" type="button">'+ICONS.check+' Contrôler et valider automatiquement</button>'+
+      (tsEtabId(t) || fs.length ? '<div style="margin:0 0 10px;"><button class="btn primary sm" id="btnTsControle" type="button">'+ICONS.check+' Contrôler et valider automatiquement</button> <button class="btn ghost sm" id="btnTsScan" type="button">'+ICONS.upload+' Scanner des tableaux</button>'+
         '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;margin-top:8px;"><input type="checkbox" id="tsTolerance"'+(t.tsTolerance ? ' checked' : '')+' style="margin-top:2px;"><span>Au lycée, admettre une séance de 2 h de plus que la formule du guide (une pour les classes de 4 h)</span></label>'+
         '<p style="font-size:11.5px;color:var(--ink-faint);margin:6px 0 0;">Seuls les tableaux entièrement conformes au guide de juillet 2021 sont validés. Les écarts et les doutes restent en attente de votre décision. À vérifier sur le papier : '+(typeof ControleTS==='undefined' ? '' : esc(ControleTS.PAPIER.join(' ; ').toLowerCase()))+'.</p></div>' : '');
     if(!tsEtabId(t)) html += '<div class="empty" style="margin-bottom:10px;">Choisissez d\'abord l\'établissement (Modifier la tâche).</div>';
@@ -10896,7 +11099,7 @@
         (function(){ var w = titularisationWindow(e.sessionTitularisation); return w ? '<p style="font-size:11.5px;color:var(--ink-faint);margin:6px 2px 0;">Prochaine fenêtre : '+fmtDate(isoDate(w.start))+' – '+fmtDate(isoDate(w.end))+'.</p><div class="btn-row" style="margin-top:8px;"><button class="btn ghost sm" id="btnPlanStagiaire" type="button">'+ICONS.plus+' Programmer la titularisation pour cette session</button></div>' : ''; })()+
         '</div>') : '')+
       '<div class="field"><label>Horaire hebdomadaire</label><div id="horaireList">'+(e.horaire||[]).map(horaireLineHtml).join('')+'</div>'+
-      '<button class="addline" id="btnAddHoraire" type="button">'+ICONS.plus+' Ajouter un créneau</button></div>'+
+      '<button class="addline" id="btnAddHoraire" type="button">'+ICONS.plus+' Ajouter un créneau</button>'+(state.modalStack[idx].isNew ? '' : '<button class="addline" id="btnEnsScan" type="button">'+ICONS.upload+' Scanner le tableau de service</button>')+'</div>'+
       '<div class="field"><label>Pièces jointes</label><div id="attachList">'+(e.attachments||[]).map(function(a,i){ if(a.kind==='feuille_personnelle') return ''; return '<div class="attach-row"><span class="t">'+esc(a.titre)+(a.driveUrl?' <a href="'+esc(a.driveUrl)+'" target="_blank" rel="noopener" style="font-size:10.5px;color:var(--ink-faint);">(sur Drive)</a>':'')+'</span><button type="button" class="icon-btn" data-viewasset="'+esc(a.assetId)+'" data-viewname="'+esc(a.titre)+'" style="width:30px;height:30px;" title="Voir">'+ICONS.ext+'</button><button class="icon-btn" data-rmattach="'+i+'" style="width:30px;height:30px;color:var(--danger);">'+ICONS.trash+'</button></div>'; }).join('')+'</div>'+
       '<button class="addline" id="btnAddAttach" type="button">'+ICONS.upload+' Joindre un document/photo</button></div>'+
       '<div class="field"><label for="eNotes">Notes</label><textarea id="eNotes">'+esc(e.notes)+'</textarea></div>'+
@@ -11813,7 +12016,7 @@
       html += '<div class="rec-list"><div class="rec-row" data-tstask="'+t0.id+'"><div class="rec-info"><div class="t">Dernière validation'+(t0.echeance ? ' · '+fmtDate(t0.echeance) : '')+'</div><div class="s">'+
         fs0.filter(function(f){ return f.statut==='validee'; }).length+' validée(s) · '+fs0.filter(function(f){ return f.statut==='non_validee'; }).length+' non validée(s) · '+fs0.filter(function(f){ return f.statut==='en_attente'; }).length+' en attente'+(tsTasks.length>1 ? ' · '+tsTasks.length+' validations au total' : '')+'</div></div></div></div>';
     } else html += '<div class="empty" style="margin-top:2px;">Aucune validation des tableaux de service pour cet établissement.</div>';
-    html += '<div class="btn-row" style="margin-top:8px;"><button class="btn ghost sm" id="btnEtabNewTs" type="button">'+ICONS.plus+' Nouvelle validation des tableaux de service</button></div></div>';
+    html += '<div class="btn-row" style="margin-top:8px;"><button class="btn ghost sm" id="btnEtabNewTs" type="button">'+ICONS.plus+' Nouvelle validation des tableaux de service</button> <button class="btn ghost sm" id="btnEtabScan" type="button">'+ICONS.upload+' Scanner les tableaux de service</button></div></div>';
     html += '<div class="field"><label>Enseignant(e)s affecté(e)s ('+list.length+')'+(list.length ? ' <span style="font-weight:400;color:var(--ink-faint);">· '+nF+' F · '+nH+' H</span>' : '')+'</label>';
     if(!list.length) html += '<div class="empty" style="margin-top:2px;">Aucun(e) enseignant(e) rattaché(e) à cet établissement.</div>';
     else html += '<div class="rec-list" id="etabEnsList">'+list.map(function(x){
@@ -12121,6 +12324,7 @@
 
   /* ================= wire modal events ================= */
   function wireModalEvents(){
+    scanWire();
     var bRes = $('btnAutosaveRestore'); if(bRes) bRes.onclick = autosaveRestore;
     var bDrop = $('btnAutosaveDrop'); if(bDrop) bDrop.onclick = function(){ state.autosaveOffer = null; try{ localStorage.removeItem(AUTOSAVE_KEY); }catch(e){} closeTopModal(); };
     document.querySelectorAll('[data-close-modal]').forEach(function(el){ el.onclick = function(){ closeTopModal(); }; });
@@ -12318,6 +12522,7 @@
         if(tk.etablissementId) tsLoadEtabTeachers(tk);
         var res = tsControler(tk); tsSaveTask(tk); toast((tk.feuilles||[]).length ? tsControleTxt(res) : 'Aucun(e) enseignant(e) dans cet établissement.');
       };
+      var bsc = $('btnTsScan'); if(bsc) bsc.onclick = function(){ syncObs(); scanOuvrir({taskId:tk.id, etabId:tsEtabId(tk)}); };
       var tol = $('tsTolerance'); if(tol) tol.onchange = function(){ syncObs(); tk.tsTolerance = tol.checked; var deja = (tk.feuilles||[]).filter(function(f){ return f.controle; }); var res = deja.length ? tsControler(tk, deja) : null; tsSaveTask(tk); if(res) toast(tsControleTxt(res)); };
       var bl = $('btnTsLoad'); if(bl) bl.onclick = function(){ syncObs(); var n = tsLoadEtabTeachers(tk); tsSaveTask(tk); toast(n+' enseignant(e)(s) ajouté(e)(s).'); };
       var ba = $('btnTsAllOk'); if(ba) ba.onclick = function(){ syncObs(); var dt = (tk.feuilles||[]).filter(function(f){ return (f.statut||'en_attente')==='en_attente' && f.controle && f.controle.verdict!=='conforme'; }).length;
@@ -13184,6 +13389,7 @@
     var btnAvatarBatch = $('btnAvatarBatch'); if(btnAvatarBatch) btnAvatarBatch.onclick = avatarRunBatch;
     var btnPickPhoto = $('btnPickPhoto'); if(btnPickPhoto) btnPickPhoto.onclick = function(){ syncEnsFields(); $('filePhotoInput').click(); };
     var btnRmPhoto = $('btnRmPhoto'); if(btnRmPhoto) btnRmPhoto.onclick = function(){ syncEnsFields(); state.draftRecord.photoAssetId=null; render(); };
+    var btnEnsScan = $('btnEnsScan'); if(btnEnsScan) btnEnsScan.onclick = function(){ syncEnsFields(); scanOuvrir({ensId:state.draftRecord.id, etabId:state.draftRecord.etablissementId||''}); };
     var btnAddHoraire = $('btnAddHoraire'); if(btnAddHoraire) btnAddHoraire.onclick = function(){ syncEnsFields(); state.draftRecord.horaire.push({jour:'Lundi',debut:'08:00',fin:'09:00',matiere:'',classe:'',salle:''}); render(); };
     document.querySelectorAll('[data-rmhor]').forEach(function(el){ el.onclick=function(){ syncEnsFields(); state.draftRecord.horaire.splice(parseInt(el.getAttribute('data-rmhor')),1); render(); }; });
     var btnAddAttach = $('btnAddAttach'); if(btnAddAttach) btnAddAttach.onclick = function(){ syncEnsFields(); attachKindNext = ''; $('fileAttachInput').click(); };
@@ -13345,6 +13551,7 @@
       state.modalStack[state.modalStack.length-1].savedDraft = state.draftRecord;
       openEnseignantEditor(x);
     }; });
+    var bEtScan = $('btnEtabScan'); if(bEtScan) bEtScan.onclick = function(){ scanOuvrir({etabId:state.draftRecord.id}); };
     var bNewTs = $('btnEtabNewTs'); if(bNewTs) bNewTs.onclick = function(){
       syncEtabFields();
       var et = state.draftRecord;
@@ -14127,7 +14334,7 @@
   /* 1) Interception des sélecteurs de fichiers : la rotation passe avant le traitement normal. */
   document.addEventListener('change', function(e){
     var inp = e.target;
-    if(!inp || inp.tagName!=='INPUT' || inp.type!=='file' || inp._rotPass || !inp.files || !inp.files.length) return;
+    if(!inp || inp.tagName!=='INPUT' || inp.type!=='file' || inp._rotPass || /^scanFile/.test(inp.id) || !inp.files || !inp.files.length) return;
     var files = Array.prototype.slice.call(inp.files);
     var imgs = files.filter(rotIsImage);
     if(!imgs.length || typeof DataTransfer!=='function') return;
