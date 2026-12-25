@@ -7,7 +7,7 @@
    un chargement instantané. Les appels réseau vers Google Drive/Sheets (googleapis.com,
    accounts.google.com) et vers les polices Google Fonts ne sont volontairement PAS interceptés : ils
    passent toujours par le réseau. */
-var CACHE_NAME = 'carnet-inspection-v38';
+var CACHE_NAME = 'carnet-inspection-v39';
 var APP_SHELL = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ var APP_SHELL = [
   './entete-ministere.png?v=2027',
   './taches-animations.css',
   './controle-service.js',
+  './scan-service.js',
   './theme-futuriste.css',
   './themes-apparence.css'
 ];
