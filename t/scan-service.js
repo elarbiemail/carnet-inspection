@@ -64,7 +64,7 @@ var ScanTS = (function(){
   function hhmm(m){ var h = Math.floor(m/60), r = m%60; return (h<10?'0':'')+h+':'+(r<10?'0':'')+r; }
 
   /* ---- Classes et salles ---- */
-  function vide(s){ return !/[A-Za-z0-9\u0621-\u064a\u0660-\u0669]/.test(str(s)) || /^(vide|libre|x|null|none|n\/?a|0)$/i.test(trim(s)); }
+  function vide(s){ return !/[A-Za-z0-9\u0621-\u064a\u0660-\u0669]/.test(str(s)) || /^(vide|libre|x|null|none|n\/?a|0)$/i.test(trim(s)) || /^[0oO\s:.,;·]+$/.test(trim(s)); }
   function classe(s0, cycle){
     var s = trim(chiffres(s0)), a = arabe(s);
     if(/دعم|داعم|مواكبه|انشط/.test(a) || /soutien|remediation|accompagn|tarl/.test(plain(s))) return 'Soutien';
