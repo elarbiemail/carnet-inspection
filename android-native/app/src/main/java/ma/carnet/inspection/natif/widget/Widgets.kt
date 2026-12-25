@@ -58,7 +58,7 @@ private fun openApp(ctx: Context, sec: String = "", sub: String = "") =
     Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("widgetSec", sec).putExtra("widgetSub", sub)
         .setData(Uri.parse("carnetnatif://widget/$sec/$sub")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-private fun tasksOn(d: LocalDate): List<JSONObject> = Store.tasks().filter { parseDate(it.s("echeance")) == d }.sortedBy { taskTime(it) }
+private fun tasksOn(d: LocalDate): List<JSONObject> = Store.tasks().filter { d in taskDays(it) }.sortedBy { taskTime(it) }
 private fun taskLine(t: JSONObject): String = listOf(taskTime(t), t.s("titre").ifEmpty { taskTypeLabel(t) }).filter { it.isNotEmpty() }.joinToString(" · ")
 private fun taskSub(t: JSONObject): String = listOf(taskEnsName(t), taskEtabShort(t)).filter { it.isNotEmpty() }.joinToString(" — ")
 private fun dayName(d: LocalDate, style: JTextStyle = JTextStyle.SHORT) = d.dayOfWeek.getDisplayName(style, Locale.FRENCH).replaceFirstChar { it.uppercase() }
@@ -87,7 +87,7 @@ class TasksWidget : GlanceAppWidget() {
         Store.ensure(context)
         val mon = LocalDate.now().with(DayOfWeek.MONDAY)
         val rows = (0 until 7).map { mon.plusDays(it.toLong()) }.flatMap { d -> tasksOn(d).map { d to it } }
-        val late = Store.tasks().count { t -> parseDate(t.s("echeance"))?.let { it.isBefore(LocalDate.now()) && Ref.statut(t) !in Ref.DONE } == true }
+        val late = Store.tasks().count { t -> parseDate(taskEnd(t))?.let { it.isBefore(LocalDate.now()) && Ref.statut(t) !in Ref.DONE } == true }
         provideContent {
             Column(GlanceModifier.fillMaxSize().background(c(BG)).cornerRadius(16.dp)) {
                 Header("Tâches de la semaine", context, "taches", "avenir")
@@ -207,7 +207,7 @@ class CalendarWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAp
 
 @Composable
 private fun MonthView(ctx: Context, ym: YearMonth, today: LocalDate) {
-    val counts = Store.tasks().mapNotNull { parseDate(it.s("echeance")) }.filter { YearMonth.from(it) == ym }.groupingBy { it.dayOfMonth }.eachCount()
+    val counts = Store.tasks().flatMap { taskDays(it) }.filter { YearMonth.from(it) == ym }.groupingBy { it.dayOfMonth }.eachCount()
     val first = ym.atDay(1); val lead = first.dayOfWeek.value - 1
     val cells = (0 until 42).map { i -> val n = i - lead + 1; if (n in 1..ym.lengthOfMonth()) n else 0 }
     val weeks = cells.chunked(7).filter { w -> w.any { it > 0 } }

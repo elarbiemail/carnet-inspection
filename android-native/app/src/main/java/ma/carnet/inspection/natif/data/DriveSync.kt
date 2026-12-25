@@ -8,6 +8,8 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -152,7 +154,30 @@ object DriveSync {
      * l'appareil (le plus récent l'emporte, suppressions comprises), puis renvoie le résultat sur
      * Drive, dans le même fichier — que le carnet web relit à sa prochaine synchronisation.
      */
-    suspend fun sync(ctx: Context, tk: String): Report = withContext(Dispatchers.IO) {
+    suspend fun sync(ctx: Context, tk: String): Report = lock.withLock { syncLocked(ctx, tk) }
+
+    private val lock = Mutex()
+
+    /** Jeton encore valable, sans jamais ouvrir de fenêtre Google. */
+    private fun validToken(ctx: Context): String? {
+        val now = System.currentTimeMillis(); val max = 45 * 60 * 1000
+        token?.let { if (now - tokenAt < max) return it }
+        val p = prefs(ctx); return p.getString("webToken", null)?.takeIf { now - p.getLong("webTokenAt", 0) < max }
+    }
+
+    /** Envoi discret des brouillons : relit la sauvegarde Drive et n'y change que « drafts » et « tombstones.drafts ». */
+    suspend fun pushDrafts(ctx: Context) = withContext(Dispatchers.IO) {
+        if (!enabled(ctx)) return@withContext
+        lock.withLock {
+            val tk = validToken(ctx) ?: return@withLock
+            val id = findOne(tk, "name = '$BACKUP_NAME' and trashed = false")?.getString("id") ?: return@withLock
+            val remote = JSONObject(http("GET", "$API/$id?alt=media", tk).trimStart('\uFEFF'))
+            withContext(Dispatchers.Main) { SharedDrafts.mergeRemote(remote); SharedDrafts.exportInto(remote) }
+            http("PATCH", "$UPLOAD/$id?uploadType=media&fields=id", tk, remote.toString().toByteArray(Charsets.UTF_8), "application/json; charset=UTF-8")
+        }
+    }
+
+    private suspend fun syncLocked(ctx: Context, tk: String): Report = withContext(Dispatchers.IO) {
         var file = findOne(tk, "name = '$BACKUP_NAME' and trashed = false")
         var rep: Store.ImportReport? = null
         if (file != null) {
@@ -161,6 +186,7 @@ object DriveSync {
             rep = withContext(Dispatchers.Main) { Store.importBackup(remote) }
         }
         try { pushImages(ctx, tk) } catch (_: Exception) {}
+        try { Avatars.push(ctx, tk) } catch (_: Exception) {}
         try { Attach.pushPending(ctx, tk) } catch (_: Exception) {}
         val body = withContext(Dispatchers.Main) { Store.exportJson() }.toByteArray(Charsets.UTF_8)
         var created = false
@@ -176,6 +202,7 @@ object DriveSync {
             created = true
         }
         try { fetchImages(ctx, tk) } catch (_: Exception) {}
+        try { Avatars.fetch(ctx, tk) } catch (_: Exception) {}
         prefs(ctx).edit().putString("lastDriveSync", Store.now()).apply()
         Report(rep, created)
     }
@@ -295,6 +322,8 @@ object ProfileImages {
     fun pending(ctx: Context, key: String) = pf(ctx, key).exists()
     fun clearPending(ctx: Context, key: String) { pf(ctx, key).delete() }
     fun set(ctx: Context, key: String, jpeg: ByteArray) {
+        // nouveau logo : on oublie le choix fait pour l'ancien (académie et direction déjà dans l'image ou non)
+        if (key == "logo") Store.root.optJSONObject("templates")?.let { t -> t.optJSONObject("profil")?.let { p -> if (p.has("logoComplet")) { p.remove("logoComplet"); t.put("updatedAt", Store.now()) } } }
         Docs.imgFile(ctx, key).writeBytes(jpeg); java.io.File(ctx.filesDir, "img_$key.id").delete(); pf(ctx, key).writeText("1"); Store.save()
     }
     fun remove(ctx: Context, key: String) {
@@ -305,11 +334,13 @@ object ProfileImages {
         prof.put(field, ""); tpl.put("updatedAt", Store.now()); Store.save()
     }
     /** Image JPEG (côté max), recadrée en carré pour la photo de profil. */
-    fun toJpeg(bmp: android.graphics.Bitmap, square: Boolean, max: Int = 900): ByteArray {
+    fun toJpeg(bmp: android.graphics.Bitmap, square: Boolean, max: Int = if (square) 900 else 1200): ByteArray {
         var b = bmp
         if (square) { val s = minOf(b.width, b.height); b = android.graphics.Bitmap.createBitmap(b, (b.width - s) / 2, (b.height - s) / 2, s, s) }
         val sc = minOf(1f, max.toFloat() / maxOf(b.width, b.height))
         if (sc < 1f) b = android.graphics.Bitmap.createScaledBitmap(b, (b.width * sc).toInt(), (b.height * sc).toInt(), true)
+        // JPEG sans transparence : fond blanc (un logo PNG transparent deviendrait noir)
+        if (b.hasAlpha()) { val w = android.graphics.Bitmap.createBitmap(b.width, b.height, android.graphics.Bitmap.Config.ARGB_8888); android.graphics.Canvas(w).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(b, 0f, 0f, null) }; b = w }
         val o = java.io.ByteArrayOutputStream(); b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, o); return o.toByteArray()
     }
 }

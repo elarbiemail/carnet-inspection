@@ -198,7 +198,7 @@ fun CalendarScreen() {
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var day by remember { mutableStateOf(LocalDate.now()) }
     val tasks = remember(v) { Store.tasks() }
-    val byDay = remember(v) { tasks.groupBy { parseDate(it.s("echeance")) } }
+    val byDay = remember(v) { tasks.flatMap { t -> taskDays(t).map { it to t } }.groupBy({ it.first }, { it.second }) }
     ScreenScaffold("Calendrier", null, fab = {
         FloatingActionButton(onClick = { Nav.push(Scr.TaskEdit(null)) }, containerColor = Brand, contentColor = OnBrand) { Icon(Icons.Default.Add, "Nouvelle tâche") }
     }) { pad ->

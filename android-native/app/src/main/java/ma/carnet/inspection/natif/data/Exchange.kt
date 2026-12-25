@@ -22,7 +22,7 @@ object Exchange {
         "coursexperimental" to "cours_experimental", "continuingeducation" to "formation", "formation" to "formation", "formationcontinue" to "formation", "actionresearch" to "recherche_action",
         "rechercheaction" to "recherche_action", "examobservation" to "observation_examen", "observationexamens" to "observation_examen", "examdesign" to "conception_examen",
         "conceptionexamens" to "conception_examen", "servicetablevalidation" to "validation_ts", "validationtableauxservice" to "validation_ts", "validationts" to "validation_ts",
-        "titularisation" to "titularisation", "audit" to "audit", "other" to "autre", "autre" to "autre", "autres" to "autre")
+        "titularisation" to "titularisation", "other" to "autre", "autre" to "autre", "autres" to "autre")
     private val STATUS_OUT = mapOf("a_planifier" to "Planned", "planifiee" to "Planned", "realisee" to "InProgress", "rapport" to "InProgress", "cloturee" to "Completed")
     private val STATUS_IN = mapOf("planned" to "planifiee", "planifiee" to "planifiee", "inprogress" to "realisee", "encours" to "realisee", "completed" to "cloturee", "terminee" to "cloturee", "done" to "cloturee")
 

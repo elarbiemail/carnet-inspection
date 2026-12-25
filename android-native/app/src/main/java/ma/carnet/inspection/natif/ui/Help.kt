@@ -52,12 +52,13 @@ val HELP = listOf(
         "Le bandeau Google Drive indique la dernière synchronisation ; « Synchroniser » envoie et récupère les modifications."), Scr.Tab(0)),
     HelpTopic("taches", "Les tâches", "taches", listOf(
         "Filtrez par statut ou par type avec les puces, cherchez par mot-clé.",
-        "Le bouton + crée une tâche : type, date, heure, lieu, puis les personnes selon le type.",
-        "Inspection, visite : un(e) seul(e) enseignant(e). Formation et réunions : plusieurs participant(e)s, tous leurs établissements s'affichent. Audit : l'établissement concerné.",
+        "Le bouton + crée une tâche : type, date de début (et de fin si elle dure plusieurs jours), heure de départ, lieu et personnes.",
+        "Inspection, visite, titularisation : un(e) enseignant(e). Audit, tableaux de service : un établissement. Formation et réunions : des participant(e)s de plusieurs établissements. Recherche action : des équipes, chacune avec un thème ou un sous-axe.",
         "Une tâche prévue pendant des vacances est signalée, et un rappel est envoyé avant son début (Paramètres → Notifications)."), Scr.Tab(1)),
     HelpTopic("tache", "Fiche d'une tâche et documents", "tache", listOf(
         "Touchez une étape du suivi (À planifier → Réalisée → Rapport…) pour faire avancer la tâche.",
         "« Nouveau document » : choisissez le document (liste de présence, compte rendu, rapport d'inspection, lettre, attestation…).",
+        "Un document quitté sans être enregistré reste en brouillon, en tête de « Documents » ; les brouillons sont échangés avec le web et le Mac par Google Drive.",
         "Dans le formulaire, « Rédiger avec l'IA » rédige chaque rubrique à partir des notes de la tâche.",
         "Pièces jointes : importez des fichiers (photo, PDF, Word…) et ouvrez-les dans la liseuse.")),
     HelpTopic("document", "Produire un document", "document", listOf(

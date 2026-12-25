@@ -59,7 +59,7 @@ fun SettingsScreen(initial: String, showTabs: Boolean = true) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
                 when (tab) {
                     "compte" -> CompteTab()
-                    "ia" -> IaTab()
+                    "ia" -> { IaTab(); AvatarsCard() }
                     "apparence" -> ApparenceTab()
                     "meteo" -> MeteoTab()
                     "modeles" -> ModelesTab()
@@ -174,6 +174,15 @@ fun ProfilTab() {
     CardBox {
         ImagePickField("avatar", "Photo de profil", true)
         ImagePickField("logo", "Logo / en-tête", false)
+        val lv by Store.version
+        if (remember(lv) { Docs.imgData(ctx, "logo") != null }) Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(remember(lv) { Docs.logoComplet(ctx) }, { on ->
+                val tpl = Store.root.optJSONObject("templates") ?: JSONObject().also { Store.root.put("templates", it) }
+                val np = tpl.optJSONObject("profil") ?: JSONObject().also { tpl.put("profil", it) }
+                np.put("logoComplet", on); tpl.put("updatedAt", Store.now()); Store.save()
+            })
+            Text("Le logo contient déjà l'académie et la direction (ne pas les répéter)", fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
+        }
         ImagePickField("cachet", "Cachet", false)
         ImagePickField("signature", "Signature", false)
         Text("Ces images sont insérées dans les documents. Avec Google Drive connecté, elles sont partagées avec le carnet web.", color = InkFaint, fontSize = 12.sp)

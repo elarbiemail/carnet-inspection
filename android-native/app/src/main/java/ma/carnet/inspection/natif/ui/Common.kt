@@ -80,7 +80,7 @@ fun greeting(nom: String): String =
 fun Avatar(text: String, color: Color = Brand, size: Int = 42, tel: String = "", contactName: String = text, photoId: String = "") {
     val ctx = LocalContext.current
     val v by Store.version
-    val photo = remember(photoId, v) { Photos.load(ctx, photoId) }
+    val photo = remember(photoId, v) { Photos.load(ctx, photoId) ?: Avatars.load(ctx, photoId) }
     var menu by remember { mutableStateOf(false) }
     val canCall = tel.isNotBlank()
     Box {

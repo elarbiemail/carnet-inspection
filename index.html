@@ -1135,8 +1135,25 @@
     return JOURS_AR[d.getDay()]+' '+String(d.getDate()).padStart(2,'0')+' '+MOIS_AR[d.getMonth()]+' '+d.getFullYear();
   }
   var LEGACY_TASKTYPE = {visite:'inspection', reunion:'reunion_pedagogique'};
-  /* Audit renvoyé en « autre » par une ancienne version du carnet : retrouvé grâce à sousType. */
-  function normTaskType(v, sous){ if(v==='autre' && sous==='audit') return 'audit'; if(TT_LABEL[v]) return v; if(LEGACY_TASKTYPE[v]) return LEGACY_TASKTYPE[v]; return 'autre'; }
+  function normTaskType(v){ if(TT_LABEL[v]) return v; if(LEGACY_TASKTYPE[v]) return LEGACY_TASKTYPE[v]; return 'autre'; }
+  /* Audit renvoyé en « autre » par une version du carnet qui ne connaissait pas ce type : sousType le garde. */
+  function taskTypeOf(t){ var v = normTaskType(t.taskType); return v==='autre' && t.sousType==='audit' ? 'audit' : v; }
+  function fixTaskTypes(){ state.tasks.forEach(function(t){ t.taskType = taskTypeOf(t); }); }
+  /* Formation et réunions : plusieurs enseignant(e)s de plusieurs établissements (les établissements viennent
+     des participant(e)s). Recherche action : équipes. Mêmes règles que les versions Mac et Android. */
+  var TASK_TYPES_GROUP = {formation:true, reunion_pedagogique:true, reunion_distance:true};
+  var TASK_TYPES_ONE = {inspection:true, visite_conseil:true, titularisation:true};
+  var TASK_TYPES_TEAMS = {recherche_action:true};
+  var MODALITES = [{v:'presentiel', l:'En présentiel'}, {v:'distance', l:'À distance'}];
+  /* Nom de chaque étape du suivi selon le type de tâche (un par statut). */
+  var WF_STEPS = {
+    inspection:['Programmation','Préparation','Visite','Rapport','Archivage'], visite_conseil:['Programmation','Préparation','Visite','Compte-rendu','Archivage'],
+    reunion_pedagogique:['Programmation','Avis admin.','Tenue','Rapport','Archivage'], reunion_distance:['Programmation','Avis admin.','Tenue','Rapport','Archivage'],
+    reunion_administrative:['Programmation','Avis admin.','Tenue','Rapport','Archivage'], cours_experimental:['Programmation','Préparation','Tenue','Synthèse','Archivage'],
+    recherche_action:['Programmation','Planification','Mise en œuvre','Rapport final','Valorisation'], titularisation:['Programmation','Programme envoyé','Passation','Décision','Archivage'],
+    formation:['Programmation','Lettre de mission','Formation','Rapport','Archivage'], validation_ts:['Programmation','Collecte','Vérification','Validation','Archivage'],
+    conception_examen:['Programmation','Conception','Relecture','Validation','Archivage'], observation_examen:['Programmation','Préparation','Mise en œuvre','Rapport','Clôture'],
+    audit:['Programmation','Préparation','Audit','Rapport','Archivage'], autre:['Programmation','Préparation','Mise en œuvre','Rapport','Clôture'] };
   var TASK_TYPES_GRADED = {inspection:true};
   var TASK_TYPES_NOTIFY = {reunion_pedagogique:true, cours_experimental:true};
   /* Établissement + enseignant(e) (sélecteurs uniques) : comportement historique conservé pour tous les
@@ -1147,7 +1164,7 @@
      administrative (tâches de type réunion/formation, non rattachées à un(e) enseignant(e) précis(e)) —
      pour ceux-ci, seul le champ « Lieu » générique (texte libre, avec suggestions — voir
      taskLieuSuggestions) s'applique. */
-  var TASK_TYPES_SINGLE_TARGET = {inspection:true, visite_conseil:true, observation_examen:true, conception_examen:true, titularisation:true, autre:true};
+  var TASK_TYPES_SINGLE_TARGET = {inspection:true, visite_conseil:true, observation_examen:true, conception_examen:true, titularisation:true, reunion_administrative:true, cours_experimental:true, autre:true};
   /* Titularisation (même schéma que le carnet Mac et Android) : un(e) enseignant(e) stagiaire, un jury de
      deux membres t.jury = [{enseignantId, nom, etablissementId, etablissementNom, qualite}], la note
      t.noteTitularisation (/20), la décision t.decision (admis | ajourne | reporte) et la classe observée
@@ -1160,78 +1177,6 @@
      source de vérité : le bordereau d'envoi de la tâche, la fiche de l'établissement et la fiche de
      chaque enseignant(e) lisent ces données, sans les recopier. */
   var TASK_TYPES_ETAB_ONLY = {validation_ts:true, audit:true};
-  /* ---- Personnes et établissements selon le type de tâche (mêmes règles que le carnet Mac et Android) ----
-     GROUP : plusieurs participant(e)s (t.invites) de plusieurs établissements ; cours expérimental : un(e)
-     enseignant(e) présente, d'autres assistent (t.invites) ; TEAMS : t.equipes = [{id, nom, theme, sousAxe,
-     coordinateur, membres:[{enseignantId, nom, ppr, etablissementNom, role}]}] ; ETAB_ONLY : l'établissement. */
-  var TASK_TYPES_GROUP = {formation:true, reunion_pedagogique:true, reunion_distance:true};
-  var TASK_TYPES_TEAMS = {recherche_action:true};
-  function taskHasInvites(ty){ return !!TASK_TYPES_GROUP[ty] || ty==='cours_experimental'; }
-  function taskPeopleLabel(ty){ return TASK_TYPES_GROUP[ty] ? 'Participant(e)s' : ty==='cours_experimental' ? 'Enseignant(e)s qui assistent' : 'Enseignant(e)s invité(e)s'; }
-  function taskTypeLabel(t){ return (TT_LABEL[t.taskType]||'Tâche')+(t.taskType==='formation' && t.modalite==='distance' ? ' à distance' : ''); }
-  function teamMembers(t){ return (t.equipes||[]).reduce(function(a,q){ return a.concat((q && q.membres)||[]); }, []); }
-  function inviteOf(e){ return {enseignantId:e.id, nom:e.nom, ppr:e.ppr||'', etablissementNom: etabName(e.etablissementId)||''}; }
-  /* Établissements concernés : [{id, nom}], sans doublon (id vide si l'établissement n'est pas dans la base). */
-  function taskEtabList(t){
-    var out = [], nz = function(x){ return normalizeSearch(x).trim(); };
-    var add = function(id, nom){
-      var n = String((id && etabName(id)) || nom || '').trim();
-      if(!n || out.some(function(o){ return (id && o.id===id) || nz(o.nom)===nz(n); })) return;
-      out.push({ id:id||'', nom:n });
-    };
-    var people = function(l){ (l||[]).forEach(function(iv){
-      var nom = String(iv.etablissementNom||'').trim();
-      var e = iv.enseignantId ? state.enseignants.find(function(x){ return x.id===iv.enseignantId; }) : null;
-      var cur = e ? e.etablissementId||'' : '';
-      /* l'établissement au moment de la tâche est gardé, même si l'enseignant(e) a été muté(e) depuis */
-      if(!nom || nz(cur && etabName(cur))===nz(nom)) add(cur, nom);
-      else { var et = state.etablissements.find(function(x){ return nz(x.nom)===nz(nom); }); add(et ? et.id : '', nom); }
-    }); };
-    if(TASK_TYPES_GROUP[t.taskType]) people(t.invites);
-    else if(TASK_TYPES_TEAMS[t.taskType]) people(teamMembers(t));
-    else { add(t.etablissementId, t.etablissementNom); if(t.taskType==='cours_experimental') people(t.invites); }
-    if(!out.length) add(t.etablissementId, t.etablissementNom);
-    return out;
-  }
-  function taskEtabNames(t){ return taskEtabList(t).map(function(x){ return x.nom; }).join(', '); }
-  function taskEtabShort(t){ var l = taskEtabList(t); return l.length>1 ? l.length+' établissements : '+l.map(function(x){ return x.nom; }).join(', ') : (l[0] ? l[0].nom : ''); }
-  /* Lieu repris dans les documents : avec plusieurs établissements, aucun n'est le lieu de l'activité. */
-  function taskLieu(t){ var l; return t.lieu || ((l = taskEtabList(t)).length===1 ? l[0].nom : ''); }
-  /* Formation et réunions : l'enseignant(e) déjà choisi(e) devient un(e) participant(e). */
-  function moveTeacherToInvites(t){
-    if(!TASK_TYPES_GROUP[t.taskType] || !t.enseignantId) return;
-    var e = state.enseignants.find(function(x){ return x.id===t.enseignantId; }); if(!e) return;
-    t.invites = t.invites || [];
-    if(!t.invites.some(function(iv){ return iv.enseignantId===e.id; })) t.invites = t.invites.concat([inviteOf(e)]);
-    t.enseignantId = null; t.enseignantNom = '';
-  }
-  /* Mise en cohérence avant enregistrement ; les établissements réunis vont dans etablissementNom. */
-  function normalizeTask(t){
-    var ty = t.taskType;
-    if(ty==='audit') t.sousType = 'audit'; else if(t.sousType) t.sousType = '';
-    if(TASK_TYPES_ETAB_ONLY[ty]){ t.enseignantId = null; t.enseignantNom = ''; }
-    if((ty==='inspection' || ty==='visite_conseil' || ty==='titularisation' || TASK_TYPES_ETAB_ONLY[ty] || TASK_TYPES_TEAMS[ty]) && (t.invites||[]).length) t.invites = [];
-    moveTeacherToInvites(t);
-    if(ty==='cours_experimental' && t.enseignantId) t.invites = (t.invites||[]).filter(function(iv){ return iv.enseignantId!==t.enseignantId; });
-    var people = TASK_TYPES_GROUP[ty] ? (t.invites||[]) : TASK_TYPES_TEAMS[ty] ? teamMembers(t) : [];
-    if(!people.length) return t;
-    var l = taskEtabList(t), host = t.etablissementId ? etabName(t.etablissementId)||'' : '';
-    if(!String(t.lieu||'').trim() && host && !l.some(function(x){ return x.id===t.etablissementId; })) t.lieu = host;
-    t.etablissementId = l.length===1 && l[0].id ? l[0].id : null;
-    t.etablissementNom = l.map(function(x){ return x.nom; }).join(', ');
-    return t;
-  }
-  /* Titre composé par le carnet Mac ou Android (« Formation – 3 établissements ») : il suit aussi les changements. */
-  function nativeTaskTitle(t){
-    var l = taskEtabList(t), suj = t.taskType==='formation' && t.formation ? String(t.formation.sujet||'').trim() : '';
-    var who = TASK_TYPES_GROUP[t.taskType] ? '' : (t.enseignantNom || ensName(t.enseignantId) || '');
-    var x = who || suj || (l.length>1 ? l.length+' établissements' : l[0] ? l[0].nom : '') || t.lieu || '';
-    return [taskTypeLabel(t), x].filter(Boolean).join(' – ');
-  }
-  function isNativeAutoTitle(t){
-    var old = [TT_LABEL[t.taskType]||'Tâche', t.enseignantNom || t.etablissementNom || t.lieu || ''].filter(Boolean).join(' – ');
-    return !!t.titre && (t.titre===nativeTaskTitle(t) || t.titre===old);
-  }
   var TS_STATUTS = [{v:'validee', l:'Validée', ar:'مصادق عليه'}, {v:'non_validee', l:'Non validée', ar:'غير مصادق عليه'}, {v:'en_attente', l:'En attente', ar:'في الانتظار'}];
   var TS_STATUT_LABEL = {}; TS_STATUTS.forEach(function(x){ TS_STATUT_LABEL[x.v] = x.l; });
   function tsFeuilleFromEns(e){ return { enseignantId:e.id, nom:e.nom, ppr:e.ppr||'', statut:'en_attente', observation:'' }; }
@@ -1277,8 +1222,8 @@
     observation_examen:['observation','rapport','bordereau'],
     conception_examen:['rapport','bordereau'],
     validation_ts:['bordereau'],
-    audit:['lettre_information','demande_voiture','rapport','bordereau'],
     titularisation:['lettre_information','demande_voiture','observation','rapport_inspection','bordereau'],
+    audit:['lettre_information','demande_voiture','rapport','bordereau'],
     autre:['rapport','bordereau']
   };
   var DOC_TYPE_INFO = {
@@ -1368,7 +1313,7 @@
       date: fmtDate(d.date || (task&&task.echeance)),
       heure: (task&&(task.heureDebut||task.heure)) || '', heureFin: (task&&task.heureFin) || '',
       objet: d.objet || d.titre || (task&&task.titre) || '',
-      lieu: (task&&task.lieu) || d.lieu || (task&&task.etablissementNom) || '',
+      lieu: (task&&task.lieu) || d.lieu || (task&&taskLieu(task)) || '',
       inspecteur: profil.nom || '', grade: profil.grade || '',
       academie: profil.academieRegionale || '', province: profil.province || '',
       ppr: (ens&&ens.ppr) || '', cadre: (ens&&ens.cadre) || ''
@@ -1415,7 +1360,7 @@
   var TT_BADGE_CLASS = { inspection:'violet', visite_conseil:'violet', observation_examen:'violet',
     reunion_pedagogique:'accent', cours_experimental:'accent', formation:'accent',
     reunion_distance:'neutral', reunion_administrative:'neutral',
-    recherche_action:'warn', conception_examen:'warn', validation_ts:'warn', titularisation:'violet', audit:'warn', autre:'neutral' };
+    recherche_action:'warn', conception_examen:'warn', validation_ts:'warn', titularisation:'violet', audit:'violet', autre:'neutral' };
   function taskBadgeClass(v){ return TT_BADGE_CLASS[v] || 'neutral'; }
   /* Lieux déjà saisis sur d'autres tâches, proposés comme suggestions (datalist) sur le champ Lieu de
      l'éditeur — jamais de liste figée : purement dérivé des tâches existantes, donc toujours à jour. */
@@ -1830,6 +1775,7 @@
     config: {}, docs: [], docsQuery: '', docsLoading: false, docsError: null,
     dbReady: false, mcpReady: false, downloadsReady: false, sampleReady: false, assetsReady: false,
     syncing: false, syncError: null,
+    drafts: [],
     modalStack: [], draftTask: null, draftRecord: null, draftDoc: null,
     setupBusy: false, setupError: null, driveSetupError: null, geminiKeyError: null,
     selMode: '', selIds: {}, ensQuery: '', ensEtabFilter: '', ensCycleFilter: '', ensGenreFilter: '', etabTypeFilter: '', ensHoraireMode: false, horaireJour: 'Lundi', horaireHeure: '09:00',
@@ -1842,7 +1788,7 @@
        voir plus bas) ne peut pas la distinguer d'un enregistrement jamais créé, et la RESSUSCITE dès
        la synchronisation suivante en la reprenant de la sauvegarde distante (encore ancienne). Voir
        recordDelete / mergeById / mergeTombstones. */
-    tombstones: {tasks:{}, zones:{}, etablissements:{}, enseignants:{}, documents:{}, vacances:{}}
+    tombstones: {tasks:{}, zones:{}, etablissements:{}, enseignants:{}, documents:{}, vacances:{}, drafts:{}}
   };
   /* L'app est autonome : stockage 100% local (navigateur), aucune dépendance à Claude.
      mcpNs reste un objet non-nul en permanence — l'accès Drive réel est géré par mcpCall()
@@ -1862,15 +1808,16 @@
   var LS_KEYS = {tasks:'ci_tasks_fallback', zones:'ci_zones_fallback', etablissements:'ci_etabs_fallback',
     enseignants:'ci_ens_fallback', documents:'ci_docs_fallback', vacances:'ci_vacances_fallback', config:'ci_config_fallback', templates:'ci_tmpl_fallback',
     assets:'ci_assets_fallback', regionsMaroc:'ci_regions_fallback', programmeAnnuel:'ci_programme_fallback',
-    ficheForm:'ci_ficheform_fallback', tombstones:'ci_tombstones_fallback'};
+    ficheForm:'ci_ficheform_fallback', drafts:'ci_drafts', tombstones:'ci_tombstones_fallback'};
   function loadLocalAll(){
     try{
-      state.tasks = JSON.parse(localStorage.getItem(LS_KEYS.tasks)||'[]').map(function(t){ t.statut=normStatut(t.statut); t.taskType=normTaskType(t.taskType, t.sousType); return t; });
+      state.tasks = JSON.parse(localStorage.getItem(LS_KEYS.tasks)||'[]').map(function(t){ t.statut=normStatut(t.statut); t.taskType=taskTypeOf(t); return t; });
       state.zones = JSON.parse(localStorage.getItem(LS_KEYS.zones)||'[]');
       state.etablissements = JSON.parse(localStorage.getItem(LS_KEYS.etablissements)||'[]');
       state.enseignants = JSON.parse(localStorage.getItem(LS_KEYS.enseignants)||'[]');
       state.documents = JSON.parse(localStorage.getItem(LS_KEYS.documents)||'[]');
       state.vacances = JSON.parse(localStorage.getItem(LS_KEYS.vacances)||'[]');
+      state.drafts = JSON.parse(localStorage.getItem(LS_KEYS.drafts)||'[]').filter(function(x){ return x && x.id && x.doc; });
       state.config = JSON.parse(localStorage.getItem(LS_KEYS.config)||'{}');
       state.assets = JSON.parse(localStorage.getItem(LS_KEYS.assets)||'{}');
       var t = JSON.parse(localStorage.getItem(LS_KEYS.templates)||'null');
@@ -1884,7 +1831,7 @@
       var ff = JSON.parse(localStorage.getItem(LS_KEYS.ficheForm)||'null');
       state.ficheForm = Object.assign(defaultFicheForm(), ff||{});
       var tb = JSON.parse(localStorage.getItem(LS_KEYS.tombstones)||'null');
-      if(tb) state.tombstones = Object.assign({tasks:{}, zones:{}, etablissements:{}, enseignants:{}, documents:{}, vacances:{}}, tb);
+      if(tb) state.tombstones = Object.assign({tasks:{}, zones:{}, etablissements:{}, enseignants:{}, documents:{}, vacances:{}, drafts:{}}, tb);
     }catch(e){}
   }
   function saveLocal(coll){
@@ -1893,7 +1840,7 @@
       var map = {tasks:state.tasks, zones:state.zones, etablissements:state.etablissements, enseignants:state.enseignants,
         documents:state.documents, vacances:state.vacances, config:state.config, templates:state.templates, assets:state.assets,
         regionsMaroc:{list:state.regionsMaroc, updatedAt:state.regionsMarocUpdatedAt}, programmeAnnuel:state.programmeAnnuel,
-        ficheForm:state.ficheForm, tombstones:state.tombstones};
+        ficheForm:state.ficheForm, drafts:state.drafts, tombstones:state.tombstones};
       localStorage.setItem(LS_KEYS[coll], JSON.stringify(map[coll]));
     }catch(e){
       console.warn('storage error', e);
@@ -1946,7 +1893,7 @@
       var already = state.documents.some(function(d){ return d.taskId===task.id && d.type==='attestation' && d.beneficiaireNom===inv.nom; });
       if(already) return;
       var d = buildDefaultDoc(task, 'attestation');
-      d.beneficiaireNom = inv.nom; d.lieu = inv.etablissementNom || task.etablissementNom || '';
+      d.beneficiaireNom = inv.nom; d.lieu = inv.etablissementNom || taskLieu(task);
       state.documents.push(d);
       created++;
     });
@@ -2017,14 +1964,6 @@
       if(moved[coll]) saveLocal(coll);
     });
     (state.tasks||[]).forEach(function(t){ if(t.etablissementNom && t.etablissementId===keepId && t.etablissementNom===drop.nom){ t.etablissementNom = keep.nom; } });
-    /* participant(e)s et membres d'équipes notés sous l'ancien nom */
-    var renamed = 0;
-    (state.tasks||[]).forEach(function(t){
-      var l = (t.invites||[]).concat(teamMembers(t)).filter(function(iv){ return iv.etablissementNom && iv.etablissementNom===drop.nom; });
-      if(!l.length) return;
-      l.forEach(function(iv){ iv.etablissementNom = keep.nom; }); normalizeTask(t); t.updatedAt = stamp; renamed++;
-    });
-    if(renamed) saveLocal('tasks');
     keep.updatedAt = stamp;
     saveLocal('etablissements');
     return recordDelete('etablissement', dropId).then(function(){ return moved; });
@@ -2033,6 +1972,8 @@
     var coll = collFor(kind);
     var arr = stateArr(kind);
     var filtered = arr.filter(function(x){ return x.id!==id; });
+    if(kind==='document'){ draftDiscard(id); state.docSaved = id; }
+    if(kind==='task') state.drafts.filter(function(d){ return d.taskId===id && d.isNew; }).forEach(function(d){ draftDiscard(d.id); });
     if(kind==='task') state.tasks = filtered; else if(kind==='zone') state.zones=filtered; else if(kind==='etablissement') state.etablissements=filtered;
     else if(kind==='enseignant') state.enseignants=filtered; else if(kind==='document') state.documents=filtered;
     /* Marque la suppression (voir tombstones ci-dessus) : sans ce repère daté, la prochaine
@@ -2101,6 +2042,196 @@
   function etabName(id){ var e = state.etablissements.find(function(x){ return x.id===id; }); return e?e.nom:''; }
   function zoneName(id){ var z = state.zones.find(function(x){ return x.id===id; }); return z?z.nom:''; }
   function ensName(id){ var e = state.enseignants.find(function(x){ return x.id===id; }); return e?e.nom:''; }
+
+  /* ================= établissements et personnes d'une tâche (mêmes règles que Mac et Android) =================
+     Formation et réunions : établissements des participant(e)s ; recherche action : ceux des membres des équipes ;
+     cours expérimental : établissement d'accueil, puis ceux des enseignant(e)s qui assistent. L'établissement noté
+     au moment de la tâche est gardé, même si l'enseignant(e) a été muté(e) depuis. */
+  function teamMembers(t){ return (t.equipes||[]).reduce(function(l, q){ return l.concat((q && q.membres)||[]); }, []); }
+  function taskEtabList(t){
+    var ty = t.taskType, out = [], nn = function(x){ return normalizeSearch(x).trim(); };
+    var add = function(id, nom){
+      var n = String(etabName(id) || nom || '').trim(); if(!n) return;
+      if(out.some(function(o){ return (id && o.id===id) || nn(o.nom)===nn(n); })) return;
+      out.push({ id: id && etabName(id) ? id : '', nom: n });
+    };
+    var people = function(l){ (l||[]).forEach(function(i){
+      if(!i) return;
+      var nom = String(i.etablissementNom||'').trim(), e = i.enseignantId ? state.enseignants.find(function(x){ return x.id===i.enseignantId; }) : null;
+      var cur = (e && e.etablissementId) || '';
+      if(!nom || nn(etabName(cur))===nn(nom)) add(cur, nom);
+      else { var et = state.etablissements.find(function(x){ return nn(x.nom)===nn(nom); }); add(et ? et.id : '', nom); }
+    }); };
+    if(TASK_TYPES_GROUP[ty]) people(t.invites);
+    else if(TASK_TYPES_TEAMS[ty]) people(teamMembers(t));
+    else {
+      add(t.etablissementId, t.etablissementNom);
+      if(!TASK_TYPES_ONE[ty] && !TASK_TYPES_ETAB_ONLY[ty]) people(t.invites);
+    }
+    if(!out.length) add(t.etablissementId, t.etablissementNom);
+    return out;
+  }
+  function taskEtabShort(t){ var l = taskEtabList(t); return l.length>1 ? l.length+' établissements : '+l.map(function(x){ return x.nom; }).join(', ') : (l[0] ? l[0].nom : ''); }
+  /* Lieu proposé dans les documents : avec plusieurs établissements, aucun n'est le lieu de l'activité. */
+  function taskLieu(t){ if(t.lieu) return t.lieu; var l = taskEtabList(t); return l.length===1 ? l[0].nom : ''; }
+  function taskTypeLabel(t){ return (TT_LABEL[t.taskType]||'Tâche')+(t.taskType==='formation' && t.modalite==='distance' ? ' à distance' : ''); }
+  /* Dernier jour d'une tâche (date de fin si elle dure plusieurs jours). */
+  function taskEnd(t){ return t.dateFin && t.dateFin > (t.echeance||'') ? t.dateFin : (t.echeance||''); }
+  function taskDatesTxt(t){ var f = taskEnd(t); return t.echeance ? fmtDate(t.echeance)+(f!==t.echeance ? ' → '+fmtDate(f) : '') : ''; }
+  function inviteFromEns(e){ return {enseignantId:e.id, nom:e.nom, ppr:e.ppr||'', etablissementNom: etabName(e.etablissementId)||''}; }
+  /* Formation et réunions : l'enseignant(e) déjà choisi(e) devient un(e) participant(e). */
+  function moveTeacherToInvites(t){
+    if(!TASK_TYPES_GROUP[t.taskType] || !t.enseignantId) return;
+    var id = t.enseignantId, e = state.enseignants.find(function(x){ return x.id===id; });
+    t.invites = (t.invites||[]).slice();
+    if(e && !t.invites.some(function(i){ return i.enseignantId===id; })) t.invites.push(inviteFromEns(e));
+    t.enseignantId = null; t.enseignantNom = '';
+  }
+  /* Met en cohérence personnes et établissements avant l'enregistrement. */
+  function normalizeTask(t){
+    var ty = t.taskType;
+    if(ty==='audit') t.sousType = 'audit'; else if(t.sousType) t.sousType = '';
+    if(TASK_TYPES_ETAB_ONLY[ty]){ t.enseignantId = null; t.enseignantNom = ''; }
+    if((TASK_TYPES_ONE[ty] || TASK_TYPES_ETAB_ONLY[ty] || TASK_TYPES_TEAMS[ty]) && (t.invites||[]).length) t.invites = [];
+    moveTeacherToInvites(t);
+    if(ty==='cours_experimental' && t.enseignantId) t.invites = (t.invites||[]).filter(function(i){ return i.enseignantId!==t.enseignantId; });
+    if(t.dateFin && t.dateFin <= (t.echeance||'')) t.dateFin = '';
+    var people = TASK_TYPES_GROUP[ty] ? (t.invites||[]) : TASK_TYPES_TEAMS[ty] ? teamMembers(t) : [];
+    if(!people.length) return t;
+    var l = taskEtabList(t), host = etabName(t.etablissementId);
+    if(!String(t.lieu||'').trim() && host && !l.some(function(x){ return x.id===t.etablissementId; })) t.lieu = host;
+    t.etablissementId = l.length===1 && l[0].id ? l[0].id : null;
+    t.etablissementNom = l.map(function(x){ return x.nom; }).join(', ');
+    return t;
+  }
+  /* Ce qui manque avant de passer à l'étape suivante (indicatif : rien n'est bloqué). */
+  function taskBlockers(t){
+    var ty = t.taskType, i = WORKFLOW.findIndex(function(w){ return w.v===t.statut; }), nx = WORKFLOW[i+1], b = [];
+    if(!nx) return b;
+    var have = {}; state.documents.forEach(function(d){ if(d.taskId===t.id) have[d.type] = 1; });
+    if(nx.v==='planifiee'){
+      if(!t.echeance) b.push('Date de la tâche non renseignée.');
+      if(TASK_TYPES_ONE[ty] && !t.enseignantId) b.push(ty==='titularisation' ? 'Candidat(e) non choisi(e).' : 'Enseignant(e) non choisi(e).');
+      if(ty==='titularisation' && (t.jury||[]).filter(function(m){ return m && String(m.nom||'').trim(); }).length<2) b.push('Jury incomplet : deux membres requis.');
+      if(ty==='cours_experimental' && !t.enseignantId) b.push('Enseignant(e) qui présente la leçon non choisi(e).');
+      if(TASK_TYPES_ETAB_ONLY[ty] && !taskEtabList(t).length) b.push('Établissement non choisi.');
+      if((TASK_TYPES_GROUP[ty] || ty==='cours_experimental') && !(t.invites||[]).length) b.push(ty==='cours_experimental' ? 'Aucun(e) enseignant(e) invité(e) à assister.' : 'Aucun(e) participant(e) choisi(e).');
+      if(TASK_TYPES_TEAMS[ty] && !(t.equipes||[]).length) b.push('Aucune équipe constituée.');
+    } else if(nx.v==='rapport'){
+      if(ty==='inspection' && !t.noteGlobale) b.push('Appréciation globale non renseignée.');
+      if(!have.rapport && !have.rapport_inspection && !have.rapport_formation && !have.compte_rendu) b.push('Aucun rapport ni compte-rendu rédigé.');
+    }
+    return b;
+  }
+
+  /* ================= catégories d'établissements (couleurs, comme sur Mac et Android) ================= */
+  var ETAB_CATS = [{v:'lycee', l:'Lycée', c:'#2f7de1'}, {v:'college', l:'Collège', c:'#2e9e5b'}, {v:'collegePionnier', l:'Collège pionnier', c:'#e07b1a'}, {v:'prive', l:'Privé', c:'#8e5bd0'}];
+  function etabCat(e){
+    var k = 'college';
+    if(e){
+      var zone = zoneName(e.zoneId).toLowerCase(), non = /non[ -]pionnier/.test(zone), nom = String(e.nom||'')+' '+String(e.nomFr||'');
+      if(e.type==='prive') k = 'prive';
+      else if(e.pionnier || (zone.indexOf('pionnier')>=0 && !non)) k = 'collegePionnier';
+      else if(e.cycle==='qualifiant' || e.cycle==='college_qualifiant' || /^\s*lyc[ée]e/i.test(nom) || /lyc[ée]e/.test(zone)) k = 'lycee';
+    }
+    return ETAB_CATS.find(function(x){ return x.v===k; });
+  }
+  function etabCatDot(e){ if(!e) return ''; var c = etabCat(e); return '<span title="'+esc(c.l)+'" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:'+c.c+';margin-right:6px;vertical-align:baseline;"></span>'; }
+  function etabCatTag(e){ var c = etabCat(e); return '<span class="tag" style="border-color:'+c.c+';color:'+c.c+';">'+esc(c.l)+'</span>'; }
+
+  /* ================= brouillons de documents partagés (web, Android, Mac) =================
+     Tout document en cours de rédaction est gardé en brouillon : { id, kind:'doc', taskId, docType, isNew, doc,
+     updatedAt, device, deviceId }. Les brouillons et leurs suppressions voyagent dans sauvegarde-donnees.json
+     (« drafts » et « tombstones.drafts ») : le plus récent l'emporte, une suppression plus récente aussi. */
+  var DRAFT_DEVICE = (function(){ try{ var v = localStorage.getItem('ci_draft_device'); if(!v){ v = 'web-'+uid().replace(/-/g,'').slice(0,8); localStorage.setItem('ci_draft_device', v); } return v; }catch(e){ return 'web'; } })();
+  var draftPushTimer = 0, draftPushing = false, syncDocFormFn = null;
+  function tms(x){ var n = new Date(x||0).getTime(); return isNaN(n) ? 0 : n; }
+  function draftFind(id){ return state.drafts.find(function(x){ return x.id===id; }); }
+  function draftCanon(d){
+    var f = function(v){
+      if(Array.isArray(v)) return v.map(f);
+      if(v && typeof v==='object'){ var o = {}; Object.keys(v).sort().forEach(function(k){ var x = f(v[k]); if(x!==null && x!==undefined && x!=='') o[k] = x; }); return o; }
+      return v;
+    };
+    var o = f(d||{}); delete o.updatedAt; delete o.createdAt; return JSON.stringify(o);
+  }
+  function draftSame(a, b){ return draftCanon(a)===draftCanon(b); }
+  function draftStore(m, d){
+    var saved = state.documents.find(function(x){ return x.id===d.id; });
+    if(draftSame(d, saved || m.baseline || {})){ if(draftFind(d.id)) draftDiscard(d.id); return; }
+    var cur = draftFind(d.id);
+    if(cur && draftSame(cur.doc, d)) return;
+    state.drafts = state.drafts.filter(function(x){ return x.id!==d.id; });
+    state.drafts.push({ id:d.id, kind:'doc', taskId:d.taskId||'', docType:d.type||'', isNew:!saved, doc:JSON.parse(JSON.stringify(d)), updatedAt:nowIso(), device:'Web', deviceId:DRAFT_DEVICE });
+    saveLocal('drafts'); draftSchedulePush();
+  }
+  function draftDiscard(id){
+    var had = !!draftFind(id); if(!had) return;
+    state.drafts = state.drafts.filter(function(x){ return x.id!==id; });
+    state.tombstones.drafts = state.tombstones.drafts || {}; state.tombstones.drafts[id] = nowIso();
+    saveLocal('drafts'); saveLocal('tombstones'); draftSchedulePush();
+  }
+  function draftEditingId(){ var m = state.modalStack.find(function(x){ return x.type==='docedit'; }); return m && state.draftDoc ? state.draftDoc.id : null; }
+  function mergeRemoteDrafts(remote){
+    var tomb = mergeTombstones(state.tombstones.drafts||{}, (remote.tombstones||{}).drafts||{}), limit = Date.now()-90*864e5, editing = draftEditingId(), received = 0;
+    Object.keys(tomb).forEach(function(k){ if(tms(tomb[k])<limit) delete tomb[k]; });
+    var byId = {}; state.drafts.forEach(function(d){ byId[d.id] = d; });
+    (Array.isArray(remote.drafts) ? remote.drafts : []).forEach(function(r){
+      if(!r || !r.id || !r.doc || r.id===editing) return;
+      if(tomb[r.id] && tms(tomb[r.id])>=tms(r.updatedAt)) return;
+      if(!byId[r.id] || tms(r.updatedAt)>tms(byId[r.id].updatedAt)){ byId[r.id] = r; if(r.deviceId!==DRAFT_DEVICE) received++; }
+    });
+    state.drafts = Object.keys(byId).map(function(k){ return byId[k]; }).filter(function(d){
+      if(d.id===editing) return true;
+      if(tomb[d.id] && tms(tomb[d.id])>=tms(d.updatedAt)) return false;
+      var sv = state.documents.find(function(x){ return x.id===d.id; });
+      return !(sv && sv.updatedAt && tms(sv.updatedAt)>=tms(d.updatedAt));
+    });
+    state.tombstones.drafts = tomb; saveLocal('drafts'); saveLocal('tombstones');
+    return received;
+  }
+  function draftSchedulePush(){ clearTimeout(draftPushTimer); draftPushTimer = setTimeout(draftPushSilently, 15000); }
+  /* Envoi discret : relit la sauvegarde Drive et n'y change que les brouillons. Sans jeton Google valide, rien
+     n'est tenté — la prochaine synchronisation s'en charge. */
+  function draftPushSilently(){
+    if(draftPushing || !state.config.folderId || !driveAccessToken || Date.now() > driveTokenExpiresAt-30000) return;
+    if(state.syncing){ draftSchedulePush(); return; }
+    draftPushing = true;
+    ensureBackupFolder(state.config.folderId).then(function(bf){ return findFileByTitle(bf.id, 'sauvegarde-donnees.json'); }).then(function(file){
+      if(!file) return;
+      return driveFetch(DRIVE_FILES_API+'/'+file.id+'?alt=media').then(function(r){ return r.json(); }).then(function(remote){
+        if(state.syncing){ draftSchedulePush(); return; }
+        mergeRemoteDrafts(remote);
+        remote.drafts = state.drafts; remote.tombstones = Object.assign({}, remote.tombstones||{}, {drafts: state.tombstones.drafts||{}});
+        return driveFetch(DRIVE_UPLOAD_API+'/'+file.id+'?uploadType=media&fields=id', {method:'PATCH', headers:{'Content-Type':'application/json; charset=UTF-8'}, body:JSON.stringify(remote)});
+      });
+    }).catch(function(){}).then(function(){ draftPushing = false; });
+  }
+  function draftDocLabel(r){ return r.docType==='custom' ? docLabel(r.doc) : (DOC_TYPE_INFO[r.docType] ? DOC_TYPE_INFO[r.docType].label : 'Document'); }
+  function draftsBarHtml(){
+    if(!state.drafts.length) return '';
+    return '<div class="setup-card" style="margin-bottom:12px;"><h2 style="font-size:14px;margin-bottom:6px;">Brouillons non enregistrés ('+state.drafts.length+')</h2>'+
+      state.drafts.slice().sort(function(a,b){ return tms(b.updatedAt)-tms(a.updatedAt); }).map(function(r){
+        var t = state.tasks.find(function(x){ return x.id===r.taskId; });
+        return '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line);"><div style="flex:1;min-width:160px;"><div style="font-size:13px;font-weight:600;">'+esc(draftDocLabel(r))+'</div>'+
+          '<div style="font-size:11.5px;color:var(--ink-faint);">'+[t ? esc(t.titre) : '', 'modifié : '+esc(fmtWhen(r.updatedAt)), esc(r.device||'')].filter(Boolean).join(' · ')+'</div></div>'+
+          '<button class="btn primary sm" type="button" data-draftopen="'+esc(r.id)+'">Reprendre</button><button class="btn ghost sm" type="button" data-draftdrop="'+esc(r.id)+'">Abandonner</button></div>';
+      }).join('')+'</div>';
+  }
+  function draftOpen(id){
+    var r = draftFind(id); if(!r) return;
+    if(!state.tasks.some(function(t){ return t.id===r.taskId; })){ toast('La tâche de ce brouillon n\'est pas encore sur cet appareil : lancez une synchronisation.'); return; }
+    openDocEditor(r.taskId, r.docType, state.documents.find(function(x){ return x.id===id; }) || null, null, r);
+  }
+  /* Rapport commencé sans tâche : la tâche créée pour le porter disparaît avec le brouillon abandonné. */
+  function draftDropAutoTask(taskId){
+    var t = state.tasks.find(function(x){ return x.id===taskId; });
+    if(t && t.autoRapport && !state.documents.some(function(d){ return d.taskId===t.id; }) && !state.drafts.some(function(d){ return d.taskId===t.id; })) recordDelete('task', t.id);
+  }
+  function draftDrop(id){
+    if(!confirm('Abandonner ce brouillon ? Les modifications non enregistrées seront perdues sur tous vos appareils. Le document enregistré n\'est pas touché.')) return;
+    var r = draftFind(id); draftDiscard(id); draftDropAutoTask(r && r.taskId); render(); toast('Brouillon abandonné.');
+  }
 
   /* ================= Google Drive — connexion directe (sans passer par Claude) =================
      L'app utilise Google Identity Services (OAuth côté navigateur) avec le champ d'application
@@ -3638,6 +3769,66 @@
     delete state.assets[id]; saveLocal('assets');
     if(driveFileId && state.mcpReady) mcpCall('trash_file', {fileId:driveFileId}).catch(function(){});
   }
+  /* ---- Avatars des enseignant(e)s (mêmes règles que les carnets Mac et Android) ----
+     La vraie photo est toujours prioritaire, puis l'avatar illustré (avatarAssetId, partagé par Drive), puis les
+     initiales. Seuls le genre et la tranche d'âge partent au moteur d'images, jamais le nom. */
+  function ensAvatarHtml(e){
+    var u = assetUrl(e.photoAssetId) || (e.photoAssetId ? '' : assetUrl(e.avatarAssetId));
+    return u ? '<img src="'+u+'" alt="">' : initials(e.nom);
+  }
+  function avatarSeed(id){ var h = 7, t = String(id||''); for(var i=0;i<t.length;i++) h = (h*31 + t.charCodeAt(i)) % 1000003; return h; }
+  function avatarAge(e){
+    var y = new Date().getFullYear(), n = parseInt(String(e.anneeNaissance||e.dateNaissance||'').slice(0,4), 10), a = n>1940 && n<y-18 ? y-n : null;
+    if(a===null){ var d = parseInt(String(e.dateRecrutement||'').slice(0,4), 10); if(d>1970) a = y-d+24; else if(e.statut==='stagiaire') a = 25; }
+    return a===null ? 'in their late thirties' : a<32 ? 'in their late twenties' : a<45 ? 'in their late thirties' : a<56 ? 'in their late forties' : 'in their late fifties, with some grey hair';
+  }
+  function avatarPrompt(e){
+    var who = e.genre==='F' ? 'woman' : e.genre==='H' ? 'man' : 'person', bg = ['pale sage green','light sky blue','soft peach','light lavender','warm sand'][avatarSeed(e.id)%5];
+    return 'Friendly avatar portrait of a Moroccan '+who+' teacher '+avatarAge(e)+', head and shoulders, facing the viewer, gentle smile, professional casual clothing, soft watercolor illustration, plain '+bg+' background, centered, no text, no logo, illustration only, not photorealistic.';
+  }
+  /* Image créée par Pollinations (gratuit, sans clé), réduite à 240 px pour ne pas remplir le stockage du navigateur. */
+  function avatarGenerate(e){
+    var ctl = window.AbortController ? new AbortController() : null, timer = setTimeout(function(){ if(ctl) ctl.abort(); }, 90000);
+    return fetch('https://image.pollinations.ai/prompt/'+encodeURIComponent(avatarPrompt(e))+'?width=512&height=512&nologo=true&safe=true&seed='+(avatarSeed(e.id)+(e.avatarAssetId ? Date.now()%9973 : 0)), ctl ? {signal:ctl.signal} : {}).then(function(res){
+      if(!res.ok) throw new Error(res.status===429 ? 'service occupé (429), réessayez dans une minute' : 'service indisponible ('+res.status+')');
+      return res.blob();
+    }).then(function(b){ return new Promise(function(ok, ko){
+      var u = URL.createObjectURL(b), im = new Image();
+      im.onload = function(){ var c = document.createElement('canvas'), n = Math.min(im.width, im.height); c.width = c.height = 240;
+        c.getContext('2d').drawImage(im, (im.width-n)/2, (im.height-n)/2, n, n, 0, 0, 240, 240); URL.revokeObjectURL(u);
+        c.toBlob(function(j){ if(j) ok(new File([j], 'avatar-'+e.id+'.jpg', {type:'image/jpeg'})); else ko(new Error('image illisible')); }, 'image/jpeg', 0.82); };
+      im.onerror = function(){ URL.revokeObjectURL(u); ko(new Error('image illisible')); };
+      im.src = u;
+    }); }).then(function(f){ return uploadAsset(f); }).then(function(a){ clearTimeout(timer); return a.id; }, function(err){ clearTimeout(timer);
+      throw new Error(err && err.name==='AbortError' ? 'délai dépassé' : err && err.code==='quota_or_state' ? 'stockage du navigateur plein' : (err && err.message) || 'erreur réseau'); });
+  }
+  var avatarBatch = null;
+  function avatarMissing(){ return state.enseignants.filter(function(e){ return !e.photoAssetId && !e.avatarAssetId; }); }
+  /* Un échec n'arrête pas la série : une nouvelle tentative, puis la fiche suivante (arrêt après 4 échecs de suite). */
+  function avatarRunBatch(){
+    if(avatarBatch){ avatarBatch.stop = true; return; }
+    var list = avatarMissing(); if(!list.length){ toast('Tous les enseignant(e)s ont déjà une photo ou un avatar.'); return; }
+    var b = avatarBatch = {done:0, ok:0, total:list.length, stop:false, row:0, err:''};
+    var show = function(){ var el = $('avatarBatchInfo'); if(el) el.textContent = avatarBatchText(); };
+    var wait = function(ms){ return new Promise(function(k){ setTimeout(k, ms); }); };
+    var next = function(i){
+      show(); if(b.stop || i>=list.length || b.row>=4) return Promise.resolve();
+      var id = list[i].id, one = function(){ return avatarGenerate(list[i]); };
+      return one().catch(function(){ return wait(6000).then(one); }).then(function(aid){
+        var e = state.enseignants.find(function(x){ return x.id===id; });
+        if(e){ e.avatarAssetId = aid; e.updatedAt = nowIso(); saveLocal('enseignants'); } b.ok++; b.row = 0;
+      }, function(err){ b.err = err.message; b.row++; }).then(function(){ b.done = i+1; return wait(1500); }).then(function(){ return next(i+1); });
+    };
+    render();
+    next(0).then(function(){ avatarBatch = null; render(); toast(b.ok+' avatar(s) créé(s)'+(b.ok<b.total && b.err ? ' — dernier problème : '+b.err : '')+'.'); });
+  }
+  function avatarBatchText(){ return avatarBatch ? 'Création des avatars : '+avatarBatch.done+' / '+avatarBatch.total+'…' : avatarMissing().length+' enseignant(e)(s) sans photo ni avatar.'; }
+  function avatarSettingsHtml(){
+    return '<div class="section-label" style="margin-top:18px;">Avatars des enseignant(e)s</div>'+
+      '<p style="font-size:12px;color:var(--ink-faint);margin:2px 0 8px;">Illustrations créées gratuitement en ligne (Pollinations), partagées avec le Mac et Android à la synchronisation. La vraie photo reste prioritaire. Seuls le genre et la tranche d\'âge sont envoyés, jamais le nom.</p>'+
+      '<p id="avatarBatchInfo" style="font-size:12.5px;margin:0 0 8px;">'+esc(avatarBatchText())+'</p>'+
+      '<button class="btn primary sm" id="btnAvatarBatch" type="button">'+(avatarBatch ? 'Arrêter' : 'Générer les avatars manquants')+'</button>';
+  }
   function ensurePhotosFolder(appFolderId){ return ensureSubfolder(appFolderId, 'Photos', 'photosFolderId'); }
   /* Téléverse un asset local vers le sous-dossier Drive « Photos » — même logique best-effort que
      uploadAttachmentToDrive : jamais bloquant, jamais d'échec remonté à l'appelant. Le driveFileId
@@ -4025,7 +4216,7 @@
   var TT_FOLDER = { inspection:'Inspections', visite_conseil:'Visites conseil', reunion_pedagogique:'Réunions pédagogiques',
     cours_experimental:'Cours expérimentaux', formation:'Formations', reunion_distance:'Réunions à distance',
     reunion_administrative:'Réunions administratives', recherche_action:'Recherches action',
-    observation_examen:"Observations d'examen", conception_examen:"Conceptions d'examen", validation_ts:'Validations des tableaux de service', titularisation:'Titularisations', audit:"Audits d'établissement", autre:'Autres tâches' };
+    observation_examen:"Observations d'examen", conception_examen:"Conceptions d'examen", validation_ts:'Validations des tableaux de service', titularisation:'Titularisations', audit:"Audits d'établissements", autre:'Autres tâches' };
   var PJ_LOCAL_DIR = 'carnet-pieces-jointes';
   var PJ_LOCAL_MAX = 150 * 1024 * 1024;
   var driveFolderMem = {};
@@ -4495,6 +4686,9 @@
     statusEl.hidden = false;
     statusEl.innerHTML = 'Document Word enregistré. <a href="'+esc(gdocUrl)+'" target="_blank" rel="noopener" style="font-weight:600;">Personnaliser sur Google Docs →</a>';
   }
+  /* Rubriques de la sauvegarde que le carnet web n'utilise pas (historique et archives du Mac et d'Android) :
+     gardées telles quelles et réécrites, pour ne rien effacer. */
+  var backupExtras = {}, BACKUP_KNOWN = ['exportedAt','source','zones','etablissements','enseignants','tasks','documents','vacances','templates','regionsMaroc','regionsMarocUpdatedAt','assetsIndex','programmeAnnuel','ficheForm','drafts','tombstones'];
   function pushJsonBackup(folderId){
     if(!folderId) return Promise.resolve();
     /* assetsIndex ne contient jamais dataUrl (potentiellement lourd, et déjà sur Drive) : seulement le
@@ -4517,11 +4711,14 @@
          ne pouvait donc jamais être retrouvée sur un autre appareil malgré le code de fusion déjà en
          place côté lecture. */
       ficheForm: state.ficheForm,
+      /* Brouillons de documents partagés avec Android et Mac. */
+      drafts: state.drafts,
       /* Voir mergeTombstones/mergeById : sans cela, un enregistrement supprimé ici mais encore présent
          dans une copie plus ancienne sur un autre appareil serait repris comme « nouveau » par cet
          appareil au lieu de disparaître à son tour. */
       tombstones: state.tombstones
     };
+    Object.keys(backupExtras).forEach(function(k){ if(!(k in data)) data[k] = backupExtras[k]; });
     return mcpCall('create_file', {
       title: 'sauvegarde-donnees.json', textContent: JSON.stringify(data, null, 2), contentMimeType:'application/json',
       parentId: folderId, disableConversionToGoogleType:true
@@ -4564,6 +4761,7 @@
      la plus récente. Les tâches, elles, sont déjà fusionnées séparément via la feuille CSV. */
   function mergeRemoteBackupIntoLocal(remote){
     if(!remote) return;
+    backupExtras = {}; Object.keys(remote).forEach(function(k){ if(BACKUP_KNOWN.indexOf(k)<0) backupExtras[k] = remote[k]; });
     /* Les tombstones voyagent avec la sauvegarde JSON (voir pushJsonBackup) : on les fusionne D'ABORD
        (union par id, date de suppression la plus récente conservée — voir mergeTombstones) pour que
        les suppressions faites sur un autre appareil soient déjà connues au moment d'appliquer
@@ -4592,8 +4790,11 @@
        pièces jointes…) arrivent par la sauvegarde JSON, fusionnées ici comme les autres collections. */
     if(Array.isArray(remote.tasks)){
       state.tasks = mergeById(state.tasks, remote.tasks.filter(function(r){ return r && r.id; }), state.tombstones.tasks);
+      fixTaskTypes();
       saveLocal('tasks');
     }
+    var nDr = mergeRemoteDrafts(remote);
+    if(nDr) toast(nDr+' brouillon(s) reçu(s) d\'un autre appareil — voir Documents.');
     if(Array.isArray(remote.regionsMaroc) && remote.regionsMarocUpdatedAt &&
        (!state.regionsMarocUpdatedAt || new Date(remote.regionsMarocUpdatedAt) > new Date(state.regionsMarocUpdatedAt))){
       state.regionsMaroc = remote.regionsMaroc; state.regionsMarocUpdatedAt = remote.regionsMarocUpdatedAt; saveLocal('regionsMaroc');
@@ -4847,6 +5048,16 @@
 
   /* ================= modal stack ================= */
   function closeTopModal(){
+    /* Document fermé sans être enregistré : la rédaction reste en brouillon (Documents ▸ Brouillons). */
+    var cur = state.modalStack[state.modalStack.length-1], kept = false;
+    if(cur && cur.type==='docedit' && state.draftDoc){
+      if(state.docSaved!==state.draftDoc.id && !cur.dropped){
+        if(syncDocFormFn){ try{ syncDocFormFn(); }catch(e){} }
+        draftStore(cur, state.draftDoc); kept = !!draftFind(state.draftDoc.id);
+        if(kept) toast('Brouillon conservé — voir Documents.');
+      }
+      state.docSaved = null;
+    }
     var top = state.modalStack.pop();
     /* Fiche ouverte PAR-DESSUS une autre (enseignant(e) ouvert(e) depuis la fiche de son établissement) :
        les deux formulaires partagent state.draftRecord, on rend donc à la fiche du dessous le brouillon
@@ -4855,7 +5066,7 @@
     if(under && under.savedDraft){ state.draftRecord = under.savedDraft; delete under.savedDraft; }
     /* Rapport créé sans tâche (« Nouveau rapport d'inspection ») : la tâche support créée à l'ouverture
        est supprimée si la fenêtre est fermée sans que le rapport ait été enregistré. */
-    if(top && top.type==='docedit' && top.autoTaskId && !state.documents.some(function(x){ return x.taskId===top.autoTaskId; })){
+    if(top && top.type==='docedit' && top.autoTaskId && !kept && !state.documents.some(function(x){ return x.taskId===top.autoTaskId; })){
       recordDelete('task', top.autoTaskId);
     }
     render();
@@ -4864,7 +5075,6 @@
 
   function openTaskEditor(task){
     state.draftTaskAutoTitle = undefined;
-    state.draftNativeTitle = task && isNativeAutoTitle(task) ? task.titre : null;
     state.draftTask = task ? Object.assign({heureDebut:'', heureFin:'', lieu:'', lienConnexion:'', invites:[], attachments:[]}, JSON.parse(JSON.stringify(task))) : {
       id: uid(), titre:'', statut:'a_planifier', priorite:'moyenne', taskType:'inspection',
       enseignantId:null, enseignantNom:'', etablissementId:null, etablissementNom:'',
@@ -4878,7 +5088,7 @@
     pushModal({type:'task', isNew: !task});
   }
   function openTaskEditorPrefilled(partial){
-    state.draftTaskAutoTitle = undefined; state.draftNativeTitle = null;
+    state.draftTaskAutoTitle = undefined;
     state.draftTask = Object.assign({
       id: uid(), titre:'', statut:'a_planifier', priorite:'moyenne', taskType:'inspection',
       enseignantId:null, enseignantNom:'', etablissementId:null, etablissementNom:'',
@@ -4939,7 +5149,7 @@
     if(!list.length) return '<div class="empty">Aucun(e) enseignant(e) ne correspond à ce filtre.</div>';
     var showEtab = !p.etabId;
     return '<div class="rec-list">'+list.map(function(e){
-      var av = e.photoAssetId ? '<img src="'+assetUrl(e.photoAssetId)+'" alt="">' : initials(e.nom);
+      var av = ensAvatarHtml(e);
       var sub = [e.ppr?'PPR '+e.ppr:'', e.matiere, showEtab ? etabName(e.etablissementId) : ''].filter(Boolean).join(' · ');
       if(p.multi){
         return '<label class="rec-row" style="cursor:pointer;"><input type="checkbox" data-enspick="'+e.id+'"'+(p.selected[e.id]?' checked':'')+' style="width:19px;height:19px;flex-shrink:0;margin-right:2px;">'+
@@ -5129,11 +5339,16 @@
     return out.sort();
   }
   function datalistOptionsHtml(values){ return values.map(function(v){ return '<option value="'+esc(v)+'">'; }).join(''); }
-  function openDocEditor(taskId, docType, existingDoc, tplId){
+  function openDocEditor(taskId, docType, existingDoc, tplId, draft){
     var task = state.tasks.find(function(t){ return t.id===taskId; });
     var d = existingDoc ? JSON.parse(JSON.stringify(existingDoc)) : buildDefaultDoc(task, docType, tplId);
+    var m = {type:'docedit', docType: docType, taskId: taskId, isNew: !existingDoc};
+    /* brouillon plus récent que le document enregistré (rédaction interrompue, ou commencée sur un autre appareil) */
+    var dr = draft || (existingDoc && draftFind(existingDoc.id));
+    if(dr && (!existingDoc || (tms(dr.updatedAt)>tms(existingDoc.updatedAt) && !draftSame(dr.doc, existingDoc)))){ d = JSON.parse(JSON.stringify(dr.doc)); m.restoredFrom = dr.updatedAt; }
+    else if(!existingDoc) m.baseline = JSON.parse(JSON.stringify(d));
     state.draftDoc = d;
-    pushModal({type:'docedit', docType: docType, taskId: taskId, isNew: !existingDoc});
+    pushModal(m);
   }
   /* Ligne de la liste de présence : nom, PPR et établissement (nom arabe si connu, le document étant
      en arabe) — à partir de la fiche de l'enseignant(e) et/ou de l'invitation de la tâche. */
@@ -5208,10 +5423,10 @@
          informe seulement la direction : l'enseignant(e) concerné(e) n'est pas prévenu(e) (pratique de
          l'inspecteur), le texte ne demande donc pas de l'en informer. */
       base.destinataire = 'المدير الإقليمي';
-      base.objet = (TT_AR[task.taskType] ? TT_AR[task.taskType]+(task.taskType==='formation' && task.modalite==='distance' ? ' عن بعد' : '') : '') || task.titre; base.lieu = taskLieu(task);
+      base.objet = TT_AR[task.taskType] ? TT_AR[task.taskType]+(task.taskType==='formation' && task.modalite==='distance' ? ' عن بعد' : '') : task.titre; base.lieu = taskLieu(task);
       base.invites = invites.slice();
-      var lieuAr = task.lieu || (function(){ var l = taskEtabList(task); return l.length===1 ? etabNameLang('ar', l[0].id, l[0].nom) : ''; })();
-      var typeAr = TT_AR[task.taskType] ? TT_AR[task.taskType]+(task.taskType==='formation' && task.modalite==='distance' ? ' عن بعد' : '') : '';
+      var etU = taskEtabList(task); etU = etU.length===1 ? etU[0] : null;
+      var lieuAr = task.lieu || (etU ? etabNameLang('ar', etU.id || null, etU.nom) : '');
       var quandAr = dateLongueAr(task.echeance) + (task.heureDebut ? ' على الساعة '+task.heureDebut : '');
       var etabsInv = []; invites.forEach(function(iv){ var er = findEns(iv.enseignantId, iv.nom); var n = (iv.etablissementNom||'').trim(); if(n) n = etabNameLang('ar', er && er.etablissementId, n); if(n && etabsInv.indexOf(n)<0) etabsInv.push(n); });
       if(task.taskType==='titularisation'){
@@ -5221,7 +5436,7 @@
         base.corps = 'يشرفني أن أخبركم بأنه تقرر إجراء مقابلات الترسيم الخاصة بالأساتذة المتمرنين - مادة '+(offProfil().matiereAr||'اللغة الفرنسية')+'، وفق الجدولة الزمنية المبينة في الجدول أسفله، وذلك لاتخاذ الإجراءات اللازمة.';
       } else
       base.corps = invites.length
-        ? 'يشرفني أن أطلب منكم دعوة السيدات والسادة الأساتذة'+(etabsInv.length ? ' '+(/[\u0600-\u06FF]/.test(etabsInv[0]) ? 'ب' : 'بـ')+etabsInv.map(bidiIso).join('، ') : '')+' الواردة أسماؤهم في اللائحة أسفله لحضور '+(typeAr||'لقاء تربوي')+(task.titre ? ' في موضوع: '+bidiIso(task.titre) : '')+' يوم '+quandAr+(lieuAr ? ' بمقر '+bidiIso(lieuAr) : '')+'.'
+        ? 'يشرفني أن أطلب منكم دعوة السيدات والسادة الأساتذة'+(etabsInv.length ? ' '+(/[\u0600-\u06FF]/.test(etabsInv[0]) ? 'ب' : 'بـ')+etabsInv.map(bidiIso).join('، ') : '')+' الواردة أسماؤهم في اللائحة أسفله لحضور '+(TT_AR[task.taskType]||'لقاء تربوي')+(task.titre ? ' في موضوع: '+bidiIso(task.titre) : '')+' يوم '+quandAr+(lieuAr ? ' بمقر '+bidiIso(lieuAr) : '')+'.'
         : 'يشرفني أن أخبركم بأنني سأقوم ب'+(TT_AR[task.taskType]||'زيارة تربوية')+(task.enseignantNom ? ' لفائدة الأستاذ(ة) '+bidiIso(ensNameLang('ar', task.enseignantId, task.enseignantNom)) : '')+(task.etablissementNom ? ' بمؤسسة '+bidiIso(etabNameLang('ar', task.etablissementId, task.etablissementNom)) : '')+' يوم '+quandAr+'.';
     } else if(type==='rapport_inspection'){
       base.enseignantNom = task.enseignantNom ? ensNameLang('fr', task.enseignantId, task.enseignantNom) : ''; base.lieu = task.lieu||(task.etablissementNom ? etabNameLang('fr', task.etablissementId, task.etablissementNom) : ''); base.classe=''; base.matiere='';
@@ -5329,7 +5544,7 @@
       var d = buildDefaultDoc(task, 'rapport_inspection');
       if(ens) fillRapportFromEns(d, ens);
       state.draftDoc = d;
-      pushModal({type:'docedit', docType:'rapport_inspection', taskId: task.id, isNew:true, autoTaskId: task.id});
+      pushModal({type:'docedit', docType:'rapport_inspection', taskId: task.id, isNew:true, autoTaskId: task.id, baseline: JSON.parse(JSON.stringify(d))});
     });
   }
   function saveDoc(){
@@ -5346,6 +5561,7 @@
         recordSet('task', tu);
       }
       return recordSet('document', d).then(function(){
+        draftDiscard(d.id); state.docSaved = d.id;
         closeTopModal();
         toast(res && res.created ? "Rapport enregistré · fiche de "+res.rec.nom+" ajoutée à la base." : 'Document enregistré.');
       });
@@ -5640,7 +5856,7 @@
      capture du rendu HTML, seule façon d'obtenir l'arabe correctement façonné) et Word (.docx via
      docx.js, vrais tableaux et texte modifiables). Les autres types de documents gardent le rendu
      générique (buildDocSpec / printFromSpec / specToPdfBlob / specToDocxBlob). */
-  var OFF_IMAGES = { ministere:'entete-ministere.png', rapport:'entete-rapport.jpg', lettre:'entete-lettre.png' };
+  var OFF_IMAGES = { ministere:'entete-ministere.png?v=2027' };
   var offImgCache = {};
   /* Images des paramètres (logo, signature, cachet) : lues depuis les images envoyées dans
      Paramètres → Profil, avec leurs dimensions réelles (proportions conservées partout). */
@@ -5684,13 +5900,36 @@
     if(cachet && cachet.w && cachet.h) out.cachetW = Math.min(30, 20 * cachet.w / cachet.h);
     return out;
   }
+  /* Dimensions d'une image « data: » lues dans son en-tête (PNG ou JPEG), sans attendre son chargement. */
+  var imgSizeCache = {};
+  function imgSizeOf(url){
+    var k = String(url||'').length+':'+String(url||'').slice(-40); if(imgSizeCache[k]) return imgSizeCache[k];
+    try{
+      var b = atob(String(url).split(',')[1]), u16 = function(i){ return b.charCodeAt(i)*256+b.charCodeAt(i+1); }, r = null;
+      if(b.slice(1,4)==='PNG') r = {w:u16(16)*65536+u16(18), h:u16(20)*65536+u16(22)};
+      else for(var i=2;i<b.length-9;){ if(b.charCodeAt(i)!==255){ i++; continue; } var m = b.charCodeAt(i+1);
+        if(m>=192 && m<=207 && m!==196 && m!==200 && m!==204){ r = {w:u16(i+7), h:u16(i+5)}; break; } i += 2+u16(i+2); }
+      if(r && r.w && r.h) return imgSizeCache[k] = r;
+    }catch(e){}
+    return null;
+  }
+  /* Le logo porte-t-il déjà l'académie et la direction provinciale ? Choix du profil (logoComplet), sinon
+     d'après sa forme : un en-tête complet est environ deux fois plus large que haut. Ces lignes ne sont
+     alors pas répétées en texte. Même règle sur Mac et Android. */
+  function logoComplet(){
+    var p = offProfil(), url = p.logoAssetId ? assetUrl(p.logoAssetId) : '';
+    if(!url) return false;
+    if(typeof p.logoComplet==='boolean') return p.logoComplet;
+    var s = imgSizeOf(url), r = s ? s.w/s.h : 0; return r>=1.4 && r<=3;
+  }
   function offHeaderLogo(kind, w, align){
     var pf = offProfil();
-    if(!(pf.logoAssetId && assetUrl(pf.logoAssetId))) return [{t:'img', key:kind, w:w, align:align||'center'}];
-    var out = [{t:'img', key:'logo', w:w, maxH: kind==='rapport' ? 30 : 24, align:align||'center'}];
+    var own = !!(pf.logoAssetId && assetUrl(pf.logoAssetId)), full = logoComplet();
+    var out = [{t:'img', key: own ? 'logo' : 'ministere', w:w, maxH: full ? 34 : (own && kind==='rapport' ? 30 : 24), align:align||'center'}];
     var lines = kind==='rapport'
       ? ['الأكاديمية الجهوية للتربية والتكوين لجهة '+(pf.academieAr||'فاس- مكناس'), 'المديرية الإقليمية ب'+(pf.provinceAr||'صفرو'), 'المفتشية الإقليمية', (pf.matiereAr||'اللغة الفرنسية')+' – '+(pf.cycleAr||'ثانوي')]
       : kind==='lettre' ? ['الأكاديمية الجهوية للتربية والتكوين لجهة '+(pf.academieAr||'فاس- مكناس'), 'المديرية الإقليمية ب'+(pf.provinceAr||'صفرو')] : [];
+    if(full) lines = lines.slice(2);
     lines.forEach(function(l, i){ out.push(P([R(l,{b:true})], {align:align||'center', size:9.5, dir:'rtl', before: i===0 ? 2 : 0, after: i===lines.length-1 ? 2 : 0})); });
     return out;
   }
@@ -5743,7 +5982,7 @@
     reunionpedagogique:'reunion_pedagogique', experimentallesson:'cours_experimental', leconexperimentale:'cours_experimental', coursexperimental:'cours_experimental',
     continuingeducation:'formation', formation:'formation', formationcontinue:'formation', actionresearch:'recherche_action', rechercheaction:'recherche_action',
     examobservation:'observation_examen', observationexamens:'observation_examen', examdesign:'conception_examen', conceptionexamens:'conception_examen',
-    servicetablevalidation:'validation_ts', validationtableauxservice:'validation_ts', validationts:'validation_ts', titularisation:'titularisation', audit:'audit', other:'autre', autre:'autre', autres:'autre' };
+    servicetablevalidation:'validation_ts', validationtableauxservice:'validation_ts', validationts:'validation_ts', titularisation:'titularisation', audit:'audit', auditetablissement:'audit', other:'autre', autre:'autre', autres:'autre' };
   var XCH_STATUS_OUT = { a_planifier:'Planned', planifiee:'Planned', realisee:'InProgress', rapport:'InProgress', cloturee:'Completed' };
   var XCH_STATUS_IN = { planned:'planifiee', planifiee:'planifiee', inprogress:'realisee', encours:'realisee', completed:'cloturee', terminee:'cloturee', done:'cloturee' };
   function xchKey(t){ return String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9؀-ۿ]+/g, ' ').trim(); }
@@ -6484,7 +6723,7 @@
     var done = list.filter(function(t){ return WF_DONE[t.statut]; }).length;
     var late = list.filter(function(t){ var d = taskDate(t); return d && d < now && !WF_DONE[t.statut]; }).length;
     var ens = {}, etabs = {};
-    list.forEach(function(t){ taskEnsIdsAll(t).forEach(function(id){ ens[id] = 1; }); if(t.etablissementId) etabs[t.etablissementId] = 1; });
+    list.forEach(function(t){ taskEnsIdsAll(t).forEach(function(id){ ens[id] = 1; }); taskEtabList(t).forEach(function(x){ etabs[x.id||x.nom] = 1; }); });
     var visits = list.filter(function(t){ return t.taskType==='inspection' || t.taskType==='visite_conseil'; });
     var ensVis = {}; visits.forEach(function(t){ taskEnsIdsAll(t).forEach(function(id){ ensVis[id] = 1; }); });
     // seaux temporels : semaine si période ≤ 70 jours, sinon mois
@@ -6543,7 +6782,7 @@
     { k:'statut', g:'Tâches de la période', l:'Avancement (statut)', kind:'ord', get:function(a){ return a.byWf; } },
     { k:'type', g:'Tâches de la période', l:'Par type d\'activité', kind:'cat', get:function(a){ return a.byType; } },
     { k:'etab', g:'Tâches de la période', l:'Par établissement', kind:'cat', get:function(a){ return a.byEtab; } },
-    { k:'zone', g:'Tâches de la période', l:'Par zone', kind:'cat', get:function(a){ return bcTop(bcCount(a.s.list, function(t){ return t.etablissementId ? bcZoneOfEtab(t.etablissementId) : 'Sans établissement'; }), 10); } },
+    { k:'zone', g:'Tâches de la période', l:'Par zone', kind:'cat', get:function(a){ return bcTop(bcCount(a.s.list, function(t){ var z = {}; taskEtabList(t).forEach(function(x){ if(x.id) z[bcZoneOfEtab(x.id)] = 1; }); z = Object.keys(z); return z.length>1 ? 'Plusieurs zones' : (z[0] || 'Sans établissement'); }), 10); } },
     { k:'note', g:'Tâches de la période', l:'Appréciations des inspections', kind:'ord', get:function(a){ return a.byNote; } },
     { k:'jour', g:'Tâches de la période', l:'Jours de la semaine', kind:'ord', get:function(a){ return a.byDay; } },
     { k:'moment', g:'Tâches de la période', l:'Moment de la journée', kind:'ord', get:function(a){
@@ -7897,8 +8136,8 @@
   }
   function printHead(titre, meta, photoUrl, logoId){
     /* Logo : celui du modèle de ce type de document, sinon celui des Paramètres (Profil → Logo / en-tête). */
-    var pf = state.templates.profil || {}, logoUrl = (logoId ? assetUrl(logoId) : '') || (pf.logoAssetId ? assetUrl(pf.logoAssetId) : '');
-    return '<div class="p-head">'+(logoUrl?'<div style="text-align:center;margin-bottom:6px;"><img src="'+logoUrl+'" alt="" style="max-height:26mm;max-width:120mm;"></div>':'')+(photoUrl?'<img class="photo" src="'+photoUrl+'" alt="">':'')+'<div class="org">'+esc(state.templates.entete)+'</div><h1>'+esc(titre)+'</h1></div>'+
+    var pf = state.templates.profil || {}, logoUrl = (logoId ? assetUrl(logoId) : '') || (pf.logoAssetId ? assetUrl(pf.logoAssetId) : ''), full = !(logoId && assetUrl(logoId)) && logoComplet();
+    return '<div class="p-head">'+(logoUrl?'<div style="text-align:center;margin-bottom:6px;"><img src="'+logoUrl+'" alt="" style="max-height:'+(full?34:26)+'mm;max-width:120mm;"></div>':'')+(photoUrl?'<img class="photo" src="'+photoUrl+'" alt="">':'')+(full ? '' : '<div class="org">'+esc(state.templates.entete)+'</div>')+'<h1>'+esc(titre)+'</h1></div>'+
       '<div class="p-meta">'+meta.map(function(m){ return '<span><b>'+esc(m[0])+' :</b> '+esc(m[1]||'—')+'</span>'; }).join('')+'</div>';
   }
 
@@ -8217,14 +8456,15 @@
     var profil = state.templates.profil || {};
     var logoUrl = (spec.logoAssetId ? assetUrl(spec.logoAssetId) : '') || (profil.logoAssetId ? assetUrl(profil.logoAssetId) : '');
     var logoFmt = logoUrl ? pdfImageFormat(logoUrl) : null;
-    if(logoUrl && logoFmt){ try{ var lf = fitImg(logoUrl, 60, 15); doc.addImage(logoUrl, logoFmt, margin, 9, lf.w, lf.h); }catch(e){} }
+    var full = !(spec.logoAssetId && assetUrl(spec.logoAssetId)) && logoComplet();
+    if(logoUrl && logoFmt){ try{ var lf = full ? fitImg(logoUrl, 90, 32) : fitImg(logoUrl, 60, 15); doc.addImage(logoUrl, logoFmt, full ? (pageW-lf.w)/2 : margin, 9, lf.w, lf.h); if(full) y = 9+lf.h+7; }catch(e){} }
     if(spec.photoAssetId){
       var photoUrl = assetUrl(spec.photoAssetId), photoFmt = photoUrl ? pdfImageFormat(photoUrl) : null;
       if(photoUrl && photoFmt){ try{ doc.addImage(photoUrl, photoFmt, pageW-margin-22, 9, 22, 28); }catch(e){} }
     }
     doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(100);
-    var enteteLines = doc.splitTextToSize(state.templates.entete||'', maxW);
-    doc.text(enteteLines, pageW/2, y, {align:'center'}); y += enteteLines.length*4 + 4;
+    if(!full){ var enteteLines = doc.splitTextToSize(state.templates.entete||'', maxW);
+    doc.text(enteteLines, pageW/2, y, {align:'center'}); y += enteteLines.length*4 + 4; }
     doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.setTextColor(20);
     doc.text(spec.titre, pageW/2, y, {align:'center'}); y += 8;
     doc.setFont('helvetica','normal'); doc.setFontSize(9.5); doc.setTextColor(70);
@@ -8308,10 +8548,11 @@
     var children = [];
     var profil = state.templates.profil || {};
     var logoUrl = (spec.logoAssetId ? assetUrl(spec.logoAssetId) : '') || (profil.logoAssetId ? assetUrl(profil.logoAssetId) : '');
+    var full = !(spec.logoAssetId && assetUrl(spec.logoAssetId)) && logoComplet();
     if(logoUrl){
       try{
         children.push(new d.Paragraph({ alignment:d.AlignmentType.CENTER, spacing:{after:120},
-          children:[ (function(){ var lf = fitImg(logoUrl, 380, 60); return new d.ImageRun({ data: dataUrlToUint8Array(logoUrl), transformation:{width:Math.round(lf.w),height:Math.round(lf.h)} }); })() ] }));
+          children:[ (function(){ var lf = full ? fitImg(logoUrl, 380, 125) : fitImg(logoUrl, 380, 60); return new d.ImageRun({ data: dataUrlToUint8Array(logoUrl), transformation:{width:Math.round(lf.w),height:Math.round(lf.h)} }); })() ] }));
       }catch(e){}
     }
     var photoUrl = spec.photoAssetId ? assetUrl(spec.photoAssetId) : '';
@@ -8321,7 +8562,8 @@
           children:[ new d.ImageRun({ data: dataUrlToUint8Array(photoUrl), transformation:{width:70,height:90} }) ] }));
       }catch(e){}
     }
-    (state.templates.entete||'').split('\n').forEach(function(line){
+    (full ? '' : (state.templates.entete||'')).split('\n').forEach(function(line){
+      if(full) return;
       children.push(new d.Paragraph({ alignment:d.AlignmentType.CENTER, bidirectional:rtl, spacing:{after:40}, children:[ new d.TextRun({text:line, size:18, color:'666666', rightToLeft:rtl}) ] }));
     });
     children.push(new d.Paragraph({ alignment:d.AlignmentType.CENTER, bidirectional:rtl, spacing:{before:120, after:200}, children:[ new d.TextRun({text:spec.titre, bold:true, size:30, rightToLeft:rtl}) ] }));
@@ -8434,8 +8676,8 @@
     list.forEach(function(t){
       byType[t.taskType]=(byType[t.taskType]||0)+1;
       byWf[t.statut]=(byWf[t.statut]||0)+1;
-      var ens0 = taskEtabList(t).map(function(x){ return x.nom; }); if(!ens0.length) ens0 = ['Non renseigné'];
-      ens0.forEach(function(en){ byEtab[en]=(byEtab[en]||0)+1; });   /* plusieurs établissements : compte une fois pour chacun */
+      var el = taskEtabList(t); if(!el.length) el = [{nom:'Non renseigné'}];
+      el.forEach(function(x){ byEtab[x.nom]=(byEtab[x.nom]||0)+1; });
     });
     return {list:list, byType:byType, byWf:byWf, byEtab:byEtab};
   }
@@ -8446,8 +8688,8 @@
     var headers = ['titre','type','statut','etablissement','enseignant','echeance','note','notification_envoyee'];
     var rows = s.list.map(function(t){
       return {
-        titre: t.titre, type: taskTypeLabel(t), statut: WF_LABEL[t.statut]||t.statut,
-        etablissement: taskEtabNames(t), enseignant: t.enseignantNom||ensName(t.enseignantId)||'',
+        titre: t.titre, type: TT_LABEL[t.taskType]||t.taskType, statut: WF_LABEL[t.statut]||t.statut,
+        etablissement: t.etablissementNom||etabName(t.etablissementId)||'', enseignant: t.enseignantNom||ensName(t.enseignantId)||'',
         echeance: t.echeance||'', note: t.noteGlobale||'', notification_envoyee: t.notificationEnvoyee ? 'oui' : ''
       };
     });
@@ -8533,8 +8775,7 @@
       var linked = false, inScope = false;
       if(t.etablissementId){ linked = true; if(etabIds[t.etablissementId]) inScope = true; }
       if(t.enseignantId){ linked = true; if(ensIds[t.enseignantId]) inScope = true; }
-      (t.invites||[]).forEach(function(iv){ if(iv.enseignantId){ linked = true; if(ensIds[iv.enseignantId]) inScope = true; } });
-      teamMembers(t).forEach(function(mb){ if(mb.enseignantId){ linked = true; if(ensIds[mb.enseignantId]) inScope = true; } });
+      (t.invites||[]).concat(teamMembers(t)).forEach(function(iv){ if(iv && iv.enseignantId){ linked = true; if(ensIds[iv.enseignantId]) inScope = true; } });
       return linked ? inScope : !!sel[ZONE_NONE];
     });
     var taskIds = {}; tasks.forEach(function(t){ taskIds[t.id] = 1; });
@@ -8731,7 +8972,8 @@
     return state.tasks.filter(function(t){
       if(!t.echeance || t.statut==='cloturee') return false;
       var d = new Date(t.echeance.length<=10 ? t.echeance+'T12:00:00' : t.echeance);
-      return !isNaN(d) && d>=today0 && d<=in7;
+      var fin = taskEnd(t);
+      return !isNaN(d) && d<=in7 && new Date(fin.length<=10 ? fin+'T12:00:00' : fin)>=today0;
     }).sort(function(a,b){ return (a.echeance||'').localeCompare(b.echeance||''); });
   }
   /* Journal d'activité « virtuel » : pas de table dédiée, on fusionne simplement les horodatages
@@ -8810,7 +9052,7 @@
     if(state.enseignants.length){
       html += '<div class="home-head"><h2>Enseignant(e)s</h2><a data-hometab="enseignants">Voir tout</a></div>';
       html += hcarousel(state.enseignants.slice().sort(function(a,b){ return (a.nom||'').localeCompare(b.nom||''); }).map(function(e){
-        var av = e.photoAssetId ? '<img src="'+assetUrl(e.photoAssetId)+'" alt="">' : initials(e.nom);
+        var av = ensAvatarHtml(e);
         return '<div class="carousel-card" data-carouselens="'+e.id+'"><div class="avatar">'+av+'</div>'+
           '<div class="t">'+esc(e.nom)+'</div><div class="s">'+esc(etabName(e.etablissementId)||'')+'</div></div>';
       }));
@@ -8848,7 +9090,7 @@
   /* ---- Tâches ---- */
   function statsFor(tasks){
     var s = {a_planifier:0, planifiee:0, realisee:0, rapport:0, cloturee:0, late:0};
-    tasks.forEach(function(t){ if(s[t.statut]!=null) s[t.statut]++; if(isLate(t.echeance, t.statut)) s.late++; });
+    tasks.forEach(function(t){ if(s[t.statut]!=null) s[t.statut]++; if(isLate(taskEnd(t), t.statut)) s.late++; });
     return s;
   }
   function renderTasksView(){
@@ -8856,7 +9098,7 @@
     var tasks = state.tasks.slice().sort(function(a,b){ return (b.updatedAt||'').localeCompare(a.updatedAt||''); });
     var filtered = tasks.filter(function(t){
       if(state.filter==='all') return true;
-      if(state.filter==='late') return isLate(t.echeance, t.statut);
+      if(state.filter==='late') return isLate(taskEnd(t), t.statut);
       return t.statut===state.filter;
     });
     var s = statsFor(tasks);
@@ -8899,12 +9141,11 @@
   }
   var PRIO_VAR = {basse:'var(--line)', moyenne:'var(--warn)', haute:'var(--danger)'};
   function taskCardHtml(t){
-    var late = isLate(t.echeance, t.statut);
+    var late = isLate(taskEnd(t), t.statut);
     var vacConflict = t.statut!=='cloturee' ? vacanceForDate(t.echeance) : null;
     var enNom = t.enseignantNom || ensName(t.enseignantId);
     var etNom = taskEtabShort(t);
-    if(TASK_TYPES_GROUP[t.taskType] && (t.invites||[]).length) enNom = t.invites.length+' participant(e)(s)';
-    var meta = [enNom, etNom, (!enNom && !etNom ? t.lieu : '')].filter(Boolean).join(' · ');
+    var meta = [enNom || ((t.invites||[]).length ? t.invites.length+(TASK_TYPES_GROUP[t.taskType] ? ' participant(e)s' : ' invité(e)s') : ''), etNom, (!enNom && !etNom ? t.lieu : '')].filter(Boolean).join(' · ');
     /* Attributs lus par taches-animations.css pour différencier visuellement les tâches : type
        (couleur et icône), statut, priorité, retard et échéance proche (aujourd'hui / demain). */
     var soon = (function(){ if(!t.echeance || late || t.statut==='cloturee') return ''; var d = new Date(t.echeance.length<=10 ? t.echeance+'T12:00:00' : t.echeance), n = new Date(); var diff = Math.round((new Date(d.getFullYear(),d.getMonth(),d.getDate()) - new Date(n.getFullYear(),n.getMonth(),n.getDate()))/86400000); return diff===0 ? 'today' : diff===1 ? 'tomorrow' : ''; })();
@@ -8914,7 +9155,7 @@
       '<div class="task-title'+(t.statut==='cloturee'?' strike':'')+'">'+esc(t.titre)+'</div>'+
       (meta ? '<div class="task-meta">'+esc(meta)+'</div>' : '')+
       '<div class="task-foot"><span class="pill wf-'+t.statut+'">'+WF_LABEL[t.statut]+'</span>'+
-      (t.echeance ? '<span class="due-chip'+(late?' late':(vacConflict?' vacance':''))+'">'+(late?'En retard · ':(vacConflict?'⚠ Vacances · ':(soon==='today'?'Aujourd\'hui · ':(soon==='tomorrow'?'Demain · ':''))))+fmtDate(t.echeance)+'</span>' : '<span></span>')+'</div>'+
+      (t.echeance ? '<span class="due-chip'+(late?' late':(vacConflict?' vacance':''))+'">'+(late?'En retard · ':(vacConflict?'⚠ Vacances · ':(soon==='today'?'Aujourd\'hui · ':(soon==='tomorrow'?'Demain · ':''))))+taskDatesTxt(t)+'</span>' : '<span></span>')+'</div>'+
       '</article>';
   }
 
@@ -9020,7 +9261,7 @@
     return '<button type="button" class="chip" '+attr+'="'+v+'" aria-pressed="'+(active===v)+'">'+(dotVar ? '<span class="dot" style="background:var('+dotVar+')"></span>' : '')+esc(label)+' <span style="opacity:.6;font-weight:500;">'+n+'</span></button>';
   }
   function ensRowHtml(e, sub){
-    var av = e.photoAssetId ? '<img src="'+assetUrl(e.photoAssetId)+'" alt="">' : initials(e.nom);
+    var av = ensAvatarHtml(e);
     var li = ensLastInspection(e);
     var tags = [e.statut==='stagiaire' ? 'Stagiaire' : '', e.cadre, li && li.note ? 'Insp. '+li.note+(li.date ? ' ('+String(li.date).slice(0,4)+')' : '') : ''].filter(Boolean).join(' · ');
     var contactBtns = e.telephone ? ('<div class="rec-actions">'+
@@ -9188,7 +9429,7 @@
     var selVisible = [];
     if(state.selMode==='etab'){
       var tf0 = state.etabTypeFilter;
-      selVisible = state.etablissements.filter(function(e){ return !tf0 || (tf0==='prive' ? e.type==='prive' : e.type!=='prive'); }).map(function(e){ return e.id; });
+      selVisible = state.etablissements.filter(function(e){ return !tf0 || etabCat(e).v===tf0; }).map(function(e){ return e.id; });
       var lb = lastImportBatchEtabs(), lt = etabsNamedLikeTeachers(), extra = '';
       if(lt.length) extra += '<button class="btn ghost sm" type="button" data-selpick="'+lt.map(function(e){ return e.id; }).join(',')+'">Noms d\'enseignant(e)s ('+lt.length+')</button>';
       if(lb.list.length) extra += '<button class="btn ghost sm" type="button" data-selpick="'+lb.list.map(function(e){ return e.id; }).join(',')+'">Créés au dernier import, '+esc(fmtWhen(lb.at+':00'))+' ('+lb.list.length+')</button>';
@@ -9198,10 +9439,10 @@
       html += '<div class="empty">Aucune zone ni établissement. Créez d\'abord une zone dans l\'onglet « Zones », puis ajoutez des établissements.</div>';
     } else {
       var tf = state.etabTypeFilter;
-      var nPub = state.etablissements.filter(function(e){ return e.type!=='prive'; }).length, nPriv = state.etablissements.length - nPub;
-      html += '<div class="list-filters"><div class="chips">'+filterChip('data-etabtype','','Tous',tf,state.etablissements.length)+
-        filterChip('data-etabtype','public','Public',tf,nPub,'--pub')+filterChip('data-etabtype','prive','Privé',tf,nPriv,'--prive')+'</div></div>';
-      var etabOk = function(e){ return !tf || (tf==='prive' ? e.type==='prive' : e.type!=='prive'); };
+            html += '<div class="list-filters"><div class="chips">'+filterChip('data-etabtype','','Tous',tf,state.etablissements.length)+
+        ETAB_CATS.map(function(c){ return filterChip('data-etabtype', c.v, c.l, tf, state.etablissements.filter(function(e){ return etabCat(e).v===c.v; }).length); }).join('')+'</div>'+
+        '<div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-faint);margin:6px 2px 0;">'+ETAB_CATS.map(function(c){ return '<span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:'+c.c+';margin-right:5px;"></span>'+c.l+'</span>'; }).join('')+'</div></div>';
+      var etabOk = function(e){ return !tf || etabCat(e).v===tf; };
       var groups = state.zones.slice().sort(function(a,b){ return a.nom.localeCompare(b.nom); });
       var noZone = state.etablissements.filter(function(e){ return etabOk(e) && (!e.zoneId || !state.zones.find(function(z){ return z.id===e.zoneId; })); });
       groups.forEach(function(z){
@@ -9246,7 +9487,7 @@
     var tags = ETAB_CYCLE_LABEL[e.cycle] || '';
     var mapLink = (e.latitude && e.longitude) ? ' · <a href="https://www.google.com/maps?q='+encodeURIComponent(e.latitude+','+e.longitude)+'" target="_blank" rel="noopener" class="etab-maplink" data-mapstop="1" style="color:var(--brand);">'+ICONS.pin+' Carte</a>' : '';
     return '<div class="rec-row" data-id="'+e.id+'"'+(state.selMode==='etab' ? ' data-sel="1"' : '')+'>'+(state.selMode==='etab' ? selBox(e.id) : '')+'<div class="avatar t-'+tp+'">'+ICONS.folder+'</div>'+
-      '<div class="rec-info"><div class="t">'+esc(e.nom)+'</div><div class="s"><span class="tag t-'+tp+'">'+(tp==='prive'?'Privé':'Public')+'</span>'+(tags?esc(tags)+' · ':'')+nEns+' enseignant(s)'+(e.directeur?' · Dir. <span dir="auto">'+esc(e.directeur)+'</span>':'')+(e.adresse?' · '+esc(e.adresse):'')+mapLink+'</div></div>'+etabContactBtns(e)+'</div>';
+      '<div class="rec-info"><div class="t">'+esc(e.nom)+'</div><div class="s">'+etabCatTag(e)+(tags?esc(tags)+' · ':'')+nEns+' enseignant(s)'+(e.directeur?' · Dir. <span dir="auto">'+esc(e.directeur)+'</span>':'')+(e.adresse?' · '+esc(e.adresse):'')+mapLink+'</div></div>'+etabContactBtns(e)+'</div>';
   }
 
   /* ---- Bilan ---- */
@@ -9337,7 +9578,7 @@
     var aiBtn = $('btnAiBilan');
     if(aiBtn) aiBtn.onclick = function(){
       var r = periodRange();
-      var lines = s.list.map(function(t){ return '- '+t.titre+' ('+(TT_LABEL[t.taskType]||'')+', '+(WF_LABEL[t.statut]||'')+', '+taskEtabNames(t)+')'; }).join('\n');
+      var lines = s.list.map(function(t){ return '- '+t.titre+' ('+(TT_LABEL[t.taskType]||'')+', '+(WF_LABEL[t.statut]||'')+', '+(t.etablissementNom||etabName(t.etablissementId)||'')+')'; }).join('\n');
       var prompt = "Tu es un inspecteur pédagogique au Maroc. Rédige une courte synthèse (6-10 lignes, en français, style administratif sobre) du bilan d'activité d'inspection pour la période du "+fmtDate(r.from.toISOString())+" au "+fmtDate(r.to.toISOString())+". Voici les tâches réalisées :\n"+lines+"\nMets en avant les tendances, les établissements les plus visités, et une remarque générale sur l'avancement.";
       aiDraft(aiBtn, $('bilanAiStatus'), $('bilanSynthText'), prompt);
     };
@@ -9384,7 +9625,9 @@
     } else {
       html += '<div class="doc-list">'+docs.map(genDocRowHtml).join('')+'</div>';
     }
-    host.innerHTML = html;
+    host.innerHTML = draftsBarHtml()+html;
+    host.querySelectorAll('[data-draftopen]').forEach(function(el){ el.onclick = function(){ draftOpen(el.getAttribute('data-draftopen')); }; });
+    host.querySelectorAll('[data-draftdrop]').forEach(function(el){ el.onclick = function(){ draftDrop(el.getAttribute('data-draftdrop')); }; });
     var newRap = $('btnNewRapportInsp'); if(newRap) newRap.onclick = function(){ openNewRapportInspection(null); };
     var goTmpl = $('btnDocsGoTmpl'); if(goTmpl) goTmpl.onclick = function(){ pushModal({type:'settings', tab:'templates'}); };
     var si = $('docGenSearchInput'); if(si) si.oninput = function(){ state.docsGenQuery = si.value; render(); setTimeout(function(){ var el=$('docGenSearchInput'); if(el){ el.focus(); el.selectionStart=el.selectionEnd=el.value.length; } },0); };
@@ -9481,6 +9724,8 @@
       if(shown.length > String(aiPending.partial||'').length && shown !== aiPending.original) aiPending.partial = shown;
       if(!stack.length && ta) fields['#'+aiPending.fieldId] = {v: aiPending.partial};
     }
+    var topM = stack.length ? state.modalStack[stack.length-1] : null;
+    if(topM && topM.type==='docedit' && state.draftDoc && state.modalStack.length===stack.length && syncDocFormFn){ try{ syncDocFormFn(); draftStore(topM, state.draftDoc); }catch(e){} }
     var snap = { ts: Date.now(), view: state.view, stack: stack, fields: fields,
       draftTask: state.draftTask || null, draftDoc: state.draftDoc || null, draftRecord: state.draftRecord || null,
       ai: aiPending ? JSON.parse(JSON.stringify(aiPending)) : null };
@@ -9633,8 +9878,7 @@
   function autoTaskTitle(t){
     var parts = [taskTypeLabel(t)];
     var ens = t.enseignantNom || ensName(t.enseignantId);
-    var etab = etabName(t.etablissementId) || t.etablissementNom;
-    var etL = taskEtabList(t), etTxt = etL.length>1 ? etL.length+' établissements' : (etL[0] ? etL[0].nom : '');
+    var elist = taskEtabList(t), etab = elist.length>1 ? elist.length+' établissements' : (elist[0] ? elist[0].nom : '');
     var inv = t.invites || [];
     if(TASK_TYPES_ETAB_ONLY[t.taskType]){
       if(etab) parts.push(etab);
@@ -9645,27 +9889,20 @@
       else if(t.lieu) parts.push(t.lieu);
     } else if(TASK_TYPES_TEAMS[t.taskType]){
       if((t.equipes||[]).length) parts.push(t.equipes.length+' équipe(s)');
-      if(etTxt) parts.push(etTxt); else if(t.lieu) parts.push(t.lieu);
-    } else if(t.taskType==='cours_experimental'){
-      if(ens) parts.push(ens); else if(inv.length) parts.push(inv.length+' enseignant(e)s');
-      if(etab) parts.push(etab); else if(t.lieu) parts.push(t.lieu); else if(etTxt) parts.push(etTxt);
+      if(etab) parts.push(etab); else if(t.lieu) parts.push(t.lieu);
     } else if(TASK_TYPES_GROUP[t.taskType]){
-      var suj = t.taskType==='formation' && t.formation ? String(t.formation.sujet||'').trim() : '';
-      if(suj) parts.push(suj);
-      if(inv.length) parts.push(inv.length===1 ? inv[0].nom : inv.length+' enseignant(e)s');
-      if(t.lieu) parts.push(t.lieu); else if(etTxt) parts.push(etTxt);
+      var sujet = String((t.formation||{}).sujet||'').trim();
+      if(t.taskType==='formation' && sujet) parts.push(sujet);
+      if(inv.length){
+        var etabs = elist.map(function(x){ return x.nom; });
+        parts.push(inv.length===1 ? inv[0].nom : inv.length+' enseignant(e)s');
+        if(t.lieu) parts.push(t.lieu);
+        else if(etabs.length===1) parts.push(etabs[0]);
+        else if(etabs.length>1) parts.push(etabs.length+' établissements');
+      } else if(t.lieu) parts.push(t.lieu);
     } else if(t.lieu) parts.push(t.lieu);
-    if(t.echeance) parts.push(fmtDate(t.echeance) + (t.heureDebut ? ' à '+t.heureDebut : ''));
+    if(t.echeance) parts.push(taskDatesTxt(t) + (t.heureDebut ? ' à '+t.heureDebut : ''));
     return parts.filter(Boolean).join(' · ');
-  }
-  /* Titres composés par les versions précédentes du carnet web : reconnus comme automatiques. */
-  function legacyAutoTitles(t){
-    var d = t.echeance ? fmtDate(t.echeance)+(t.heureDebut ? ' à '+t.heureDebut : '') : '', L = TT_LABEL[t.taskType]||'Tâche', inv = t.invites||[];
-    var j = function(a){ return a.filter(Boolean).join(' · '); }, et = t.etablissementNom || etabName(t.etablissementId) || '';
-    var es = []; inv.forEach(function(iv){ var n = (iv.etablissementNom||'').trim(); if(n && es.indexOf(n)<0) es.push(n); });
-    var n0 = inv.length ? (inv.length===1 ? inv[0].nom : inv.length+' enseignant(e)s') : '';
-    return [ j([L, t.lieu, d]), j([L, t.enseignantNom || ensName(t.enseignantId), et || t.lieu, d]),
-      j([L, n0, t.lieu || (es.length>1 ? es.length+' établissements' : es[0]), d]) ];
   }
   /* La tâche suit le titre automatique si son titre est vide ou identique au dernier titre automatique
      proposé (state.draftTaskAutoTitle, jamais enregistré avec la tâche). */
@@ -9687,6 +9924,7 @@
     };
     return '<div class="setup-card" style="margin:6px 0 12px;"><h2 style="font-size:14px;margin-bottom:4px;">Session de formation</h2>'+
       '<p style="font-size:11px;color:var(--ink-faint);margin:0 0 8px;">Repris dans le rapport de synthèse (النموذج رقم 4), avec les notes ci-dessous.</p>'+
+      '<div class="field"><label>Modalité</label><div class="seg" id="fModSeg">'+MODALITES.map(function(x){ return '<button type="button" data-v="'+x.v+'" aria-pressed="'+((t.modalite||'presentiel')===x.v)+'">'+x.l+'</button>'; }).join('')+'</div></div>'+
       f('fFoSujet','الموضوع — Thème', fo.sujet, 'Thème de la formation')+
       '<div class="field-row">'+f('fFoOrg','الجهة المنظمة — Organisateur', fo.organisateur, 'Ex. المديرية الإقليمية بصفرو')+f('fFoFormateurs','المكون(ون) — Formateur(s)', fo.formateurs, '')+'</div>'+
       '<div class="field-row">'+f('fFoCible','الفئة المستفيدة — Public', fo.cible, 'Ex. أساتذة اللغة الفرنسية')+f('fFoNombre','العدد — Nombre', fo.nombre, (t.invites||[]).length ? String(t.invites.length) : '')+'</div>'+
@@ -9735,11 +9973,10 @@
   }
   function taskModalHtml(idx){
     var t = state.draftTask;
-    if(state.draftTaskAutoTitle === undefined && t.titre && (t.titre === autoTaskTitle(t) || legacyAutoTitles(t).indexOf(t.titre)>=0)) state.draftTaskAutoTitle = t.titre;
+    if(state.draftTaskAutoTitle === undefined && t.titre && t.titre === autoTaskTitle(t)) state.draftTaskAutoTitle = t.titre;
     var autoT = autoTaskTitle(t);
     if(taskTitleIsAuto(t)) t.titre = autoT;
     state.draftTaskAutoTitle = autoT;
-    var singleTarget = TASK_TYPES_SINGLE_TARGET[t.taskType];
     return '<div class="overlay" style="z-index:'+(50+idx)+'" data-overlay="'+idx+'"><div class="sheet" role="dialog" aria-modal="true">'+
       '<div class="sheet-head"><h2 style="display:flex;align-items:center;gap:8px;">'+(state.modalStack[idx].isNew?'Nouvelle tâche':'Modifier la tâche')+' '+helpBtn('taches')+'</h2>'+
         '<button class="icon-btn" data-close-modal="1" aria-label="Fermer">'+ICONS.close+'</button></div>'+
@@ -9747,30 +9984,64 @@
       TASK_TYPES.map(function(tt){ return '<option value="'+tt.v+'"'+(t.taskType===tt.v?' selected':'')+'>'+tt.l+'</option>'; }).join('')+'</select></div>'+
       '<div class="field"><label for="fTitre">Titre <span style="font-weight:400;color:var(--ink-faint);">(composé automatiquement, modifiable)</span></label><input type="text" id="fTitre" value="'+esc(t.titre)+'" placeholder="'+esc(autoT)+'">'+
         '<button class="addline" id="btnAutoTitre" type="button"'+(t.titre===autoT?' hidden':'')+' style="margin-top:6px;">'+ICONS.ai+' Titre automatique : '+esc(autoT)+'</button></div>'+
-      (TASK_TYPES_ETAB_ONLY[t.taskType] ? '<div class="field"><label>Établissement concerné</label><button type="button" class="pickbtn" id="btnPickEtab"><span class="'+(t.etablissementNom||etabName(t.etablissementId)?'':'ph')+' t">'+esc(t.etablissementNom||etabName(t.etablissementId)||'Choisir un établissement…')+'</span></button>'+
-        (t.taskType==='audit' ? '</div>' : '<p style="font-size:11px;color:var(--ink-faint);margin:5px 2px 0;">Les feuilles personnelles des enseignant(e)s de l\'établissement sont ajoutées à la tâche ; vous les validez ou non dans la tâche (bouton « Feuilles personnelles »).</p></div>') : '')+
-      (singleTarget || t.taskType==='cours_experimental' ? '<div class="field"><label>'+(singleTarget ? 'Établissement' : 'Établissement d\'accueil')+'</label><button type="button" class="pickbtn" id="btnPickEtab"><span class="'+(t.etablissementNom||etabName(t.etablissementId)?'':'ph')+' t">'+esc(t.etablissementNom||etabName(t.etablissementId)||'Choisir un établissement…')+'</span></button></div>'+
-      '<div class="field"><label>'+(t.taskType==='cours_experimental' ? 'Enseignant(e) qui présente la leçon' : t.taskType==='titularisation' ? 'Enseignant(e) à titulariser' : 'Enseignant(e)')+'</label><button type="button" class="pickbtn" id="btnPickEns"><span class="'+(t.enseignantNom||ensName(t.enseignantId)?'':'ph')+' t">'+esc(t.enseignantNom||ensName(t.enseignantId)||'Choisir un(e) enseignant(e)…')+'</span></button></div>' : '')+
+      taskPeopleHtml(t)+
       '<div class="field"><label>Priorité</label><div class="seg" id="fPrioSeg">'+['basse','moyenne','haute'].map(function(v){ return '<button type="button" data-v="'+v+'" aria-pressed="'+(t.priorite===v)+'">'+v.charAt(0).toUpperCase()+v.slice(1)+'</button>'; }).join('')+'</div></div>'+
-      '<div class="field"><label for="fEcheance">Échéance</label><input type="date" id="fEcheance" value="'+esc(t.echeance)+'"></div>'+
+      '<div class="field-row"><div class="field"><label for="fEcheance">Date de début</label><input type="date" id="fEcheance" value="'+esc(t.echeance)+'"></div>'+
+      '<div class="field"><label for="fDateFin">Date de fin <span style="font-weight:400;color:var(--ink-faint);">(plusieurs jours)</span></label><input type="date" id="fDateFin" min="'+esc(t.echeance)+'" value="'+esc(t.dateFin||'')+'"></div></div>'+
       taskVacanceWarningHtml(t.echeance)+
-      '<div class="field-row"><div class="field"><label for="fHeureDebut">Début</label><input type="time" id="fHeureDebut" value="'+esc(t.heureDebut||'')+'"></div>'+
-      '<div class="field"><label for="fHeureFin">Fin</label><input type="time" id="fHeureFin" value="'+esc(t.heureFin||'')+'"></div></div>'+
+      '<div class="field"><label for="fHeureDebut">Heure de départ</label><input type="time" id="fHeureDebut" value="'+esc(t.heureDebut||'')+'"></div>'+
       '<div class="field"><label for="fLieu">Lieu</label><input type="text" id="fLieu" list="lieuSuggestions" value="'+esc(t.lieu||'')+'" placeholder="Ex. Salle des professeurs, Chorouk…">'+
       '<datalist id="lieuSuggestions">'+taskLieuSuggestions().map(function(l){ return '<option value="'+esc(l)+'">'; }).join('')+'</datalist></div>'+
-      (t.taskType==='formation' ? '<div class="field"><label>Modalité</label><div class="seg" id="fModSeg">'+[['presentiel','En présentiel'],['distance','À distance']].map(function(x){ return '<button type="button" data-v="'+x[0]+'" aria-pressed="'+((t.modalite||'presentiel')===x[0])+'">'+x[1]+'</button>'; }).join('')+'</div></div>' : '')+
       (t.taskType==='reunion_distance' || (t.taskType==='formation' && t.modalite==='distance') ? '<div class="field"><label for="fLienConnexion">Lien de connexion</label><input type="text" id="fLienConnexion" value="'+esc(t.lienConnexion||'')+'" placeholder="https://meet.google.com/… ou https://zoom.us/…"></div>' : '')+
       (TASK_TYPES_GRADED[t.taskType] ? '<div class="field"><label>Note globale de l\'inspection</label><div class="seg" id="fNoteSeg">'+NOTE_SCALE.map(function(n){ return '<button type="button" data-v="'+n+'" aria-pressed="'+(t.noteGlobale===n)+'">'+n+'</button>'; }).join('')+'</div></div>' : '')+
       (TASK_TYPES_NOTIFY[t.taskType] ? '<div class="field"><label class="chk-row" style="display:flex;align-items:center;gap:8px;font-weight:500;"><input type="checkbox" id="fNotif"'+(t.notificationEnvoyee?' checked':'')+'> Notification envoyée à l\'administration</label></div>' : '')+
-      (taskHasInvites(t.taskType) ? taskInvitesFieldHtml(t) : '')+
-      (TASK_TYPES_TEAMS[t.taskType] ? taskTeamsFieldHtml(t) : '')+
-      (taskHasInvites(t.taskType) || TASK_TYPES_TEAMS[t.taskType] ? taskEtabsFieldHtml(t) : '')+
+      (!TASK_TYPES_ONE[t.taskType] && !TASK_TYPES_ETAB_ONLY[t.taskType] && !TASK_TYPES_TEAMS[t.taskType] ? taskInvitesFieldHtml(t) : '')+
+      (TASK_TYPES_TEAMS[t.taskType] ? taskTeamsHtml(t) : '')+
       (t.taskType==='formation' ? formationFieldsHtml(t) : '')+
       (t.taskType==='titularisation' ? tituFieldsHtml(t) : '')+
       '<div class="field"><label for="fDesc">'+(t.taskType==='formation' ? 'Notes de la session (manuscrites ou dictées)' : 'Notes')+'</label><textarea id="fDesc" rows="'+(t.taskType==='formation'?6:3)+'" placeholder="'+(t.taskType==='formation' ? 'Déroulement, interventions, échanges, productions, difficultés, propositions… — base du rapport de synthèse (modèle 4) rédigé par l\'IA' : 'Détails, observations…')+'">'+esc(t.description)+'</textarea>'+
       (state.sampleReady ? '<div class="btn-row" style="margin-top:6px;"><button class="btn ai sm" id="btnAiTaskDesc" type="button">'+ICONS.ai+' Générer une description avec l\'IA</button></div><div class="banner info" id="aiTaskDescStatus" hidden style="margin-top:6px;"></div>' : '')+'</div>'+
       '<div class="btn-row">'+(state.modalStack[idx].isNew ? '' : '<button class="btn danger" id="btnDeleteTask" type="button">Supprimer</button>')+
       '<button class="btn primary" id="btnSaveTask" type="button">Enregistrer</button></div></div></div>';
+  }
+  /* Établissement et enseignant(e) selon le type : un(e) seul(e) concerné(e), un établissement, ou — pour la
+     formation, les réunions et la recherche action — établissements déduits des personnes choisies. */
+  function taskPeopleHtml(t){
+    var ty = t.taskType, h = '';
+    if(TASK_TYPES_GROUP[ty] || TASK_TYPES_TEAMS[ty]) return h;
+    var etN = etabName(t.etablissementId)||t.etablissementNom||'', enN = t.enseignantNom||ensName(t.enseignantId);
+    h += '<div class="field"><label>'+(TASK_TYPES_ETAB_ONLY[ty] ? 'Établissement concerné' : ty==='cours_experimental' ? 'Établissement d\'accueil' : 'Établissement')+'</label><button type="button" class="pickbtn" id="btnPickEtab"><span class="'+(etN?'':'ph')+' t">'+esc(etN||'Choisir un établissement…')+'</span></button>'+
+      (ty==='validation_ts' ? '<p style="font-size:11px;color:var(--ink-faint);margin:5px 2px 0;">Les feuilles personnelles des enseignant(e)s de l\'établissement sont ajoutées à la tâche ; vous les validez ou non dans la tâche (bouton « Feuilles personnelles »).</p>' : '')+'</div>';
+    if(!TASK_TYPES_ETAB_ONLY[ty]) h += '<div class="field"><label>'+(ty==='cours_experimental' ? 'Enseignant(e) qui présente la leçon' : ty==='titularisation' ? 'Enseignant(e) à titulariser' : 'Enseignant(e)')+'</label><button type="button" class="pickbtn" id="btnPickEns"><span class="'+(enN?'':'ph')+' t">'+esc(enN||'Choisir un(e) enseignant(e)…')+'</span></button></div>';
+    return h;
+  }
+  function taskEtabsHintHtml(t){
+    var l = taskEtabList(t); if(!l.length) return '';
+    return '<p style="font-size:12px;color:var(--ink-soft);margin:6px 2px 0;"><b>Établissements concernés ('+l.length+')</b> : '+l.map(function(x){ return esc(x.nom); }).join(', ')+'</p>';
+  }
+  /* Recherche action : équipes, chacune sur un thème ou un sous-axe (même format que Mac et Android). */
+  function memberKey(m){ return m.enseignantId || m.nom || ''; }
+  function taskTeamsHtml(t){
+    var eq = t.equipes||[];
+    return '<div class="field"><label>Équipes de recherche ('+eq.length+')</label>'+eq.map(function(q, i){
+      var mb = q.membres||[], co = q.coordinateur||'', known = mb.some(function(m){ return memberKey(m)===co; });
+      var inp = function(k, ph){ return '<input type="text" data-team="'+k+'" data-i="'+i+'" dir="auto" value="'+esc(q[k]||'')+'" placeholder="'+ph+'" style="width:100%;margin-bottom:6px;">'; };
+      return '<div class="setup-card" style="margin:0 0 8px;"><div style="display:flex;gap:6px;">'+inp('nom','Nom de l\'équipe')+'<button class="rm" data-rmteam="'+i+'" type="button" aria-label="Supprimer l\'équipe">'+ICONS.trash+'</button></div>'+
+        inp('theme','Thème / question de recherche')+inp('sousAxe','Sous-axe (facultatif)')+
+        '<select data-team="coordinateur" data-i="'+i+'" aria-label="Coordinateur(trice)" style="width:100%;border:1px solid var(--line);background:var(--surface-2);border-radius:9px;padding:9px 10px;margin-bottom:6px;"><option value="">Coordinateur(trice)…</option>'+
+        (co && !known ? '<option value="'+esc(co)+'" selected>'+esc(co)+'</option>' : '')+mb.map(function(m){ return '<option value="'+esc(memberKey(m))+'"'+(memberKey(m)===co?' selected':'')+'>'+esc(m.nom)+'</option>'; }).join('')+'</select>'+
+        mb.map(function(m, j){ return '<div style="display:flex;align-items:center;gap:8px;font-size:12.5px;padding:3px 2px;"><span style="flex:1;">'+esc(m.nom)+(m.etablissementNom ? ' <span style="color:var(--ink-faint);">('+esc(m.etablissementNom)+')</span>' : '')+'</span><button class="rm" data-rmmember="'+i+':'+j+'" type="button" aria-label="Retirer">'+ICONS.trash+'</button></div>'; }).join('')+
+        '<button class="addline" data-pickmembers="'+i+'" type="button">'+ICONS.users+' Membres ('+mb.length+')</button></div>';
+    }).join('')+'<button class="addline" id="btnAddTeam" type="button">'+ICONS.plus+' Nouvelle équipe</button>'+taskEtabsHintHtml(t)+'</div>';
+  }
+  function taskTeamsDetailHtml(t){
+    var eq = t.equipes||[], st = t.sousTaches||[], SL = {a_faire:'À faire', en_cours:'En cours', terminee:'Terminée'};
+    if(!eq.length && !st.length) return '';
+    return (eq.length ? '<div class="section-label">Équipes ('+eq.length+')</div>' : '')+eq.map(function(q){
+      var co = (q.membres||[]).find(function(m){ return memberKey(m)===q.coordinateur; });
+      return '<div style="font-size:12.5px;margin:0 0 10px;line-height:1.6;"><b>'+esc(q.nom||'Équipe')+'</b>'+(q.theme ? '<br>Thème : '+esc(q.theme) : '')+(q.sousAxe ? '<br>Sous-axe : '+esc(q.sousAxe) : '')+
+        (q.coordinateur ? '<br>Coordination : '+esc(co ? co.nom : q.coordinateur) : '')+((q.membres||[]).length ? '<br><span style="color:var(--ink-soft);">'+q.membres.map(function(m){ return esc(m.nom)+(m.etablissementNom ? ' ('+esc(m.etablissementNom)+')' : ''); }).join(', ')+'</span>' : '')+'</div>';
+    }).join('')+(st.length ? '<div class="section-label">Sous-tâches ('+st.length+')</div><div style="font-size:12.5px;margin:0 0 10px;line-height:1.7;">'+st.map(function(x){ return '• '+esc(x.titre||'')+' — '+(SL[x.statut]||'À faire')+(x.echeance ? ' · '+fmtDate(x.echeance) : ''); }).join('<br>')+'</div>' : '');
   }
   /* Liste des enseignant(e)s invité(e)s (réunion pédagogique / cours expérimental), choisis avec le
      sélecteur multiple filtré par établissement (openEnsPicker) : chaque choix est ajouté à t.invites avec un instantané {enseignantId, nom, ppr, etablissementNom} — un instantané
@@ -9780,40 +10051,15 @@
      d'Enregistrer (voir btnSaveTask), comme la checklist d'établissements de la zone. */
   function taskInvitesFieldHtml(t){
     var inv = (t.invites||[]).slice().sort(function(a,b){ return (a.etablissementNom||'').localeCompare(b.etablissementNom||'') || (a.nom||'').localeCompare(b.nom||''); });
-    return '<div class="field"><label>'+taskPeopleLabel(t.taskType)+(inv.length?' ('+inv.length+')':'')+' <span style="font-weight:400;color:var(--ink-faint);">(pour le courrier d\'information, la liste de présence et les attestations)</span></label>'+
+    var grp = TASK_TYPES_GROUP[t.taskType], lib = grp ? 'Participant(e)s' : t.taskType==='cours_experimental' ? 'Enseignant(e)s qui assistent' : 'Enseignant(e)s invité(e)s';
+    return '<div class="field"><label>'+lib+(inv.length?' ('+inv.length+')':'')+' <span style="font-weight:400;color:var(--ink-faint);">(pour le courrier d\'information, la liste de présence et les attestations)</span></label>'+
       (inv.length ? '<div id="fInvitesList" style="max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:9px;margin-bottom:8px;">'+inv.map(function(iv){
         return '<div style="display:flex;align-items:center;gap:9px;padding:8px 11px;border-bottom:1px solid var(--line);">'+
           '<span style="flex:1;min-width:0;">'+esc(iv.nom)+(iv.ppr?'<span style="color:var(--ink-faint);"> · PPR '+esc(iv.ppr)+'</span>':'')+
           (iv.etablissementNom?'<span style="display:block;font-size:11.5px;color:var(--ink-faint);">'+esc(iv.etablissementNom)+'</span>':'')+'</span>'+
-          '<button class="rm" data-rminvite="'+(t.invites||[]).indexOf(iv)+'" type="button" aria-label="Retirer">'+ICONS.trash+'</button></div>';
+          '<button class="rm" data-rminvite="'+esc(iv.enseignantId)+'" type="button" aria-label="Retirer">'+ICONS.trash+'</button></div>';
       }).join('')+'</div>' : '')+
-      '<button class="addline" id="btnPickInvites" type="button">'+ICONS.users+' '+(inv.length?'Ajouter / modifier la liste':'Choisir les enseignant(e)s')+'</button></div>';
-  }
-  function taskEtabsFieldHtml(t){
-    var l = taskEtabList(t);
-    return '<div class="field" id="fEtabsConcernes"><label>Établissements concernés ('+l.length+')</label><p style="font-size:12.5px;color:var(--ink-soft);margin:0 2px;line-height:1.6;">'+
-      (l.length ? l.map(function(x){ return '• '+esc(x.nom); }).join('<br>') : (TASK_TYPES_TEAMS[t.taskType] ? 'Selon les membres des équipes.' : 'Selon les enseignant(e)s choisi(e)s.'))+'</p></div>';
-  }
-  /* Recherche action : équipes (thème, sous-axe facultatif, membres). Le rôle, le/la coordinateur(trice)
-     et les sous-tâches saisis sur Mac ou Android sont conservés tels quels. */
-  function taskTeamsFieldHtml(t){
-    var eq = t.equipes || [];
-    return '<div class="section-label">Équipes ('+eq.length+')</div>'+eq.map(function(q, i){
-      return '<div class="setup-card" style="margin:6px 0 10px;"><div class="field"><label for="fEqNom'+i+'">Nom de l\'équipe</label><div style="display:flex;gap:6px;align-items:center;"><input type="text" id="fEqNom'+i+'" dir="auto" style="flex:1;" value="'+esc(q.nom||'')+'">'+
-        '<button class="rm" data-rmteam="'+i+'" type="button" aria-label="Supprimer l\'équipe">'+ICONS.trash+'</button></div></div>'+
-        '<div class="field"><label for="fEqTheme'+i+'">Thème</label><input type="text" id="fEqTheme'+i+'" dir="auto" value="'+esc(q.theme||'')+'"></div>'+
-        '<div class="field"><label for="fEqAxe'+i+'">Sous-axe <span style="font-weight:400;color:var(--ink-faint);">(facultatif)</span></label><input type="text" id="fEqAxe'+i+'" dir="auto" value="'+esc(q.sousAxe||'')+'"></div>'+
-        '<p style="font-size:12.5px;color:var(--ink-soft);margin:0 2px 8px;line-height:1.6;">'+((q.membres||[]).length ? q.membres.map(function(x){ return '• '+esc(x.nom)+(x.etablissementNom ? ' <span style="color:var(--ink-faint);">— '+esc(x.etablissementNom)+'</span>' : ''); }).join('<br>') : 'Aucun membre.')+'</p>'+
-        '<button class="addline" data-pickteam="'+i+'" type="button">'+ICONS.users+' Choisir les membres</button></div>';
-    }).join('')+'<button class="addline" id="btnAddTeam" type="button" style="margin-bottom:12px;">'+ICONS.plus+' Nouvelle équipe</button>';
-  }
-  function taskTeamsDetailHtml(t){
-    var eq = t.equipes || [], st = t.sousTaches || [], ST = {a_faire:'À faire', en_cours:'En cours', terminee:'Terminée'};
-    return (eq.length ? '<div class="section-label">Équipes ('+eq.length+')</div>'+eq.map(function(q){
-        return '<div style="font-size:13px;margin:0 0 10px;line-height:1.6;"><b>'+esc(q.nom||'Équipe')+'</b>'+(q.theme ? '<br>Thème : '+esc(q.theme) : '')+(q.sousAxe ? '<br>Sous-axe : '+esc(q.sousAxe) : '')+
-          (q.membres||[]).map(function(x){ var co = q.coordinateur && (x.enseignantId||x.nom)===q.coordinateur; return '<br>'+(co ? '★ ' : '• ')+esc(x.nom)+([x.role, x.etablissementNom].filter(Boolean).length ? ' <span style="color:var(--ink-faint);">— '+esc([x.role, x.etablissementNom].filter(Boolean).join(' · '))+'</span>' : ''); }).join('')+'</div>'; }).join('') : '')+
-      (st.length ? '<div class="section-label">Sous-tâches ('+st.filter(function(x){ return x.statut==='terminee'; }).length+' / '+st.length+')</div><p style="font-size:13px;margin:0 0 12px;line-height:1.7;">'+st.map(function(x){
-        return '• '+esc(x.titre||'Sous-tâche')+' <span style="color:var(--ink-faint);">— '+(ST[x.statut]||'À faire')+(x.echeance ? ' · '+fmtDate(x.echeance) : '')+'</span>'; }).join('<br>')+'</p>' : '');
+      '<button class="addline" id="btnPickInvites" type="button">'+ICONS.users+' '+(inv.length?'Ajouter / modifier la liste':(grp ? 'Choisir les participant(e)s' : 'Choisir les enseignant(e)s'))+'</button>'+(grp || t.taskType==='cours_experimental' ? taskEtabsHintHtml(t) : '')+'</div>';
   }
 
   /* ---- Validation des tableaux de service : feuilles personnelles dans le détail de la tâche ----
@@ -9850,7 +10096,7 @@
   function taskDetailModalHtml(idx, m){
     var t = state.tasks.find(function(x){ return x.id===m.taskId; });
     if(!t) return '';
-    var enNom = t.enseignantNom || ensName(t.enseignantId), etabsT = taskEtabList(t), etNom = etabsT.length>1 ? etabsT.length+' établissements' : (etabsT[0] ? etabsT[0].nom : '');
+    var enNom = t.enseignantNom || ensName(t.enseignantId), etL = taskEtabList(t), etNom = etL.length>1 ? '' : (etL[0] ? etL[0].nom : ''), miss = taskBlockers(t), stepL = WF_STEPS[t.taskType] || WF_STEPS.autre;
     var ensRec = t.enseignantId ? state.enseignants.find(function(x){ return x.id===t.enseignantId; }) : null;
     var ensTel = ensRec ? ensRec.telephone : '';
     var curIdx = WORKFLOW.findIndex(function(w){ return w.v===t.statut; });
@@ -9863,22 +10109,23 @@
       '<div class="sheet-head"><h2 style="text-wrap:balance;">'+esc(t.titre)+'</h2><button class="icon-btn" data-close-modal="1" aria-label="Fermer">'+ICONS.close+'</button></div>'+
       '<div class="task-meta" style="margin-bottom:10px;"><span class="type-badge '+taskBadgeClass(t.taskType)+'">'+esc(taskTypeLabel(t))+'</span>'+
       (enNom?'<span>'+esc(enNom)+'</span>':'')+(etNom?'<span>· '+esc(etNom)+'</span>':'')+
-      (t.echeance?'<span>· '+fmtDate(t.echeance)+(t.heureDebut?' à '+esc(t.heureDebut)+(t.heureFin?'–'+esc(t.heureFin):''):'')+'</span>':'')+
+      (t.echeance?'<span>· '+taskDatesTxt(t)+(t.heureDebut?' à '+esc(t.heureDebut):'')+'</span>':'')+
       (t.lieu?'<span>· '+esc(t.lieu)+'</span>':'')+'</div>'+
       (vacConflict ? '<div class="banner warn" style="margin-bottom:10px;">'+ICONS.warn+'<div>Cette tâche tombe pendant <b>'+esc(vacConflict.nom||'une période de vacances')+'</b> (du '+fmtDate(vacConflict.dateDebut)+' au '+fmtDate(vacConflict.dateFin)+').</div></div>' : '')+
       (ensTel ? '<div class="btn-row" style="margin-bottom:10px;"><a class="btn ghost sm" href="'+telHref(ensTel)+'">'+ICONS.phone+' Appeler '+esc(enNom)+'</a>'+
         '<a class="btn ghost sm" href="'+waHref(ensTel, waGreeting(enNom))+'" target="_blank" rel="noopener">'+ICONS.chat+' WhatsApp</a></div>' : '')+
-      (t.lienConnexion ? '<div class="btn-row" style="margin-bottom:10px;"><a class="btn ghost sm" href="'+esc(t.lienConnexion)+'" target="_blank" rel="noopener">'+ICONS.ext+' '+(t.taskType==='formation' ? 'Rejoindre la formation' : 'Rejoindre la réunion')+'</a></div>' : '')+
+      (t.lienConnexion ? '<div class="btn-row" style="margin-bottom:10px;"><a class="btn ghost sm" href="'+esc(t.lienConnexion)+'" target="_blank" rel="noopener">'+ICONS.ext+' Rejoindre la réunion</a></div>' : '')+
       (t.description ? '<p style="font-size:13px;color:var(--ink-soft);white-space:pre-line;margin:0 0 12px;">'+esc(t.description)+'</p>' : '')+
-      (etabsT.length>1 ? '<div class="section-label">Établissements concernés ('+etabsT.length+')</div><p style="font-size:12.5px;color:var(--ink-soft);margin:0 0 12px;line-height:1.6;">'+etabsT.map(function(x){ return '• '+esc(x.nom); }).join('<br>')+'</p>' : '')+
-      (invites.length ? '<div class="section-label">'+taskPeopleLabel(t.taskType)+' ('+invites.length+')</div><p style="font-size:12.5px;color:var(--ink-soft);margin:0 0 12px;line-height:1.6;">'+
-        invites.slice().sort(function(a,b){ return (a.etablissementNom||'').localeCompare(b.etablissementNom||'') || (a.nom||'').localeCompare(b.nom||''); }).map(function(iv){ return '• '+esc(iv.nom)+([iv.ppr?'PPR '+iv.ppr:'', iv.etablissementNom].filter(Boolean).length ? ' <span style="color:var(--ink-faint);">— '+esc([iv.ppr?'PPR '+iv.ppr:'', iv.etablissementNom].filter(Boolean).join(' · '))+'</span>' : ''); }).join('<br>')+'</p>' : '')+
-      (TASK_TYPES_TEAMS[t.taskType] ? taskTeamsDetailHtml(t) : '')+
+      (etL.length>1 ? '<div class="section-label">Établissements ('+etL.length+')</div><p style="font-size:12.5px;color:var(--ink-soft);margin:0 0 12px;line-height:1.6;">'+etL.map(function(x){ return etabCatDot(state.etablissements.find(function(e){ return e.id===x.id; }))+esc(x.nom); }).join('<br>')+'</p>' : '')+
+      (t.taskType==='recherche_action' ? taskTeamsDetailHtml(t) : '')+
+      (invites.length ? '<div class="section-label">'+(TASK_TYPES_GROUP[t.taskType] ? 'Participant(e)s' : t.taskType==='cours_experimental' ? 'Assistent à la leçon' : 'Enseignant(e)s invité(e)s')+' ('+invites.length+')</div><p style="font-size:12.5px;color:var(--ink-soft);margin:0 0 12px;line-height:1.6;">'+
+        invites.map(function(iv){ return esc(iv.nom)+(iv.ppr?' <span style="color:var(--ink-faint);">(PPR '+esc(iv.ppr)+')</span>':''); }).join(', ')+'</p>' : '')+
       (t.taskType==='validation_ts' ? tsTaskSectionHtml(t) : '')+
       (t.taskType==='titularisation' ? tituDetailHtml(t) : '')+
       '<div class="section-label">Suivi</div><div class="stepper" id="wfStepper">'+WORKFLOW.map(function(w,i){
-        return '<button type="button" class="step '+(i<curIdx?'done':(i===curIdx?'current':''))+'" data-v="'+w.v+'"><span class="n">'+(i<curIdx?'✓':(i+1))+'</span>'+w.l+'</button>';
+        return '<button type="button" class="step '+(i<curIdx?'done':(i===curIdx?'current':''))+'" data-v="'+w.v+'" title="Statut : '+esc(w.l)+'"><span class="n">'+(i<curIdx?'✓':(i+1))+'</span>'+esc(stepL[i]||w.l)+'</button>';
       }).join('')+'</div>'+
+      (miss.length ? '<p style="font-size:11.5px;color:var(--ink-soft);margin:2px 2px 10px;"><b>À compléter avant l\'étape suivante</b> : '+miss.map(esc).join(' ')+'</p>' : '')+
       '<div class="section-label" style="margin-top:6px;display:flex;align-items:center;gap:6px;">Documents '+helpBtn('documents')+'</div>'+
       '<div class="setup-actions" style="margin-bottom:8px;">'+avail.map(function(dt){ return '<button class="btn ghost sm" data-newdoc="'+dt+'" type="button">'+ICONS.plus+' '+DOC_TYPE_INFO[dt].label+'</button>'; }).join('')+
         customTplsForTask(t).map(function(ct){ return '<button class="btn ghost sm" data-newdoc="custom:'+esc(ct.id)+'" type="button" title="Modèle personnalisé">'+ICONS.plus+' '+esc(ct.nom||'Modèle')+'</button>'; }).join('')+
@@ -9912,7 +10159,7 @@
       zones: state.zones.filter(function(z){ return has(z.nom)||has(z.academieRegionale)||has(z.directionProvinciale)||has(z.commune); }),
       etablissements: state.etablissements.filter(function(e){ return has(e.nom)||has(e.adresse); }),
       enseignants: state.enseignants.filter(function(e){ return has(e.nom)||has(e.matiere); }),
-      tasks: state.tasks.filter(function(t){ return has(t.titre)||has(t.description)||has(t.enseignantNom||ensName(t.enseignantId))||has(taskEtabNames(t)); }),
+      tasks: state.tasks.filter(function(t){ return has(t.titre)||has(t.description)||has(t.enseignantNom||ensName(t.enseignantId))||has(t.etablissementNom||etabName(t.etablissementId)); }),
       documents: state.documents.filter(function(d){ return has(d.titre)||has(DOC_TYPE_INFO[d.type]&&DOC_TYPE_INFO[d.type].label); })
     };
   }
@@ -9940,11 +10187,11 @@
           return '<div class="rec-row" data-searchetab="'+e.id+'"><div class="avatar">'+ICONS.folder+'</div><div class="rec-info"><div class="t">'+esc(e.nom)+'</div><div class="s">'+esc(zoneName(e.zoneId)||'Sans zone')+'</div></div></div>';
         }).join('')+'</div>';
         if(res.enseignants.length) html += '<div class="section-label">Enseignant(e)s ('+res.enseignants.length+')</div><div class="rec-list">'+res.enseignants.map(function(e){
-          var av = e.photoAssetId ? '<img src="'+assetUrl(e.photoAssetId)+'" alt="">' : initials(e.nom);
+          var av = ensAvatarHtml(e);
           return '<div class="rec-row" data-searchens="'+e.id+'"><div class="avatar">'+av+'</div><div class="rec-info"><div class="t">'+esc(e.nom)+'</div><div class="s">'+esc([e.matiere, etabName(e.etablissementId)].filter(Boolean).join(' · ')||'—')+'</div></div></div>';
         }).join('')+'</div>';
         if(res.tasks.length) html += '<div class="section-label">Tâches ('+res.tasks.length+')</div><div class="rec-list">'+res.tasks.map(function(t){
-          var meta = [t.enseignantNom||ensName(t.enseignantId), taskEtabShort(t)].filter(Boolean).join(' · ');
+          var meta = [t.enseignantNom||ensName(t.enseignantId), t.etablissementNom||etabName(t.etablissementId)].filter(Boolean).join(' · ');
           return '<div class="rec-row" data-searchtask="'+t.id+'"><div class="avatar">'+ICONS.doc+'</div><div class="rec-info"><div class="t">'+esc(t.titre)+'</div><div class="s">'+esc([WF_LABEL[t.statut], meta].filter(Boolean).join(' · '))+'</div></div></div>';
         }).join('')+'</div>';
         if(res.documents.length) html += '<div class="section-label">Documents générés ('+res.documents.length+')</div><div class="doc-list">'+res.documents.map(function(d){
@@ -10031,6 +10278,7 @@
         '<div class="field"><label for="pPiedAr">تذييل الرسائل (العنوان، الهاتف، البريد)</label><textarea id="pPiedAr" dir="rtl" rows="2">'+esc(p.piedPageAr||DEFAULT_PROFIL.piedPageAr)+'</textarea></div>'+
         profilAvatarFieldHtml(p)+
         profilImageFieldHtml('logo', 'Logo / en-tête', p.logoAssetId)+
+        (p.logoAssetId ? '<div class="field" style="margin-top:-6px;"><label class="chk-row" style="display:flex;align-items:center;gap:8px;font-weight:500;"><input type="checkbox" id="pLogoComplet"'+(logoComplet()?' checked':'')+'> Le logo contient déjà l\'académie et la direction (ne pas les répéter)</label></div>' : '')+
         profilImageFieldHtml('cachet', 'Cachet', p.cachetAssetId)+
         profilImageFieldHtml('signature', 'Signature', p.signatureAssetId)+
         '<div class="btn-row"><button class="btn primary" id="btnSaveProfil" type="button">Enregistrer le profil</button></div>';
@@ -10043,7 +10291,7 @@
     } else if(tab==='referentiel'){
       html += referentielTabHtml();
     } else if(tab==='ia'){
-      html += iaTabHtml();
+      html += iaTabHtml() + avatarSettingsHtml();
     } else if(tab==='apparence'){
       html += appearanceSettingsHtml() + fontsSettingsHtml();
       setTimeout(registerInstalledFonts, 0);
@@ -10526,7 +10774,7 @@
         : state.etablissements.slice().sort(function(a,b){return a.nom.localeCompare(b.nom);});
       html += '<div class="rec-list">'+list.map(function(r){
         var sub = kind==='enseignant' ? etabName(r.etablissementId) : zoneName(r.zoneId);
-        var av = kind==='enseignant' ? (r.photoAssetId?'<img src="'+assetUrl(r.photoAssetId)+'" alt="">':initials(r.nom)) : ICONS.folder;
+        var av = kind==='enseignant' ? ensAvatarHtml(r) : ICONS.folder;
         return '<div class="rec-row" data-pickrec="'+r.id+'"><div class="avatar">'+av+'</div><div class="rec-info"><div class="t">'+esc(r.nom)+'</div><div class="s">'+esc(sub||'')+'</div></div></div>';
       }).join('')+'</div>';
       if(!list.length) html += '<div class="empty">Aucun enregistrement. Ajoutez-en un depuis l\'onglet correspondant.</div>';
@@ -10580,10 +10828,10 @@
   /* ---- Enseignant editor ---- */
   function enseignantModalHtml(idx){
     var e = state.draftRecord;
-    var av = e.photoAssetId ? '<img src="'+assetUrl(e.photoAssetId)+'" alt="">' : initials(e.nom);
+    var av = ensAvatarHtml(e);
     var html = '<div class="overlay" style="z-index:'+(50+idx)+'" data-overlay="'+idx+'"><div class="sheet" role="dialog" aria-modal="true">'+
       '<div class="sheet-head"><h2 style="display:flex;align-items:center;gap:8px;">'+(state.modalStack[idx].isNew?'Nouvel enseignant':'Modifier')+' '+helpBtn('enseignants')+'</h2><button class="icon-btn" data-close-modal="1" aria-label="Fermer">'+ICONS.close+'</button></div>'+
-      '<div class="field photo-picker"><div class="avatar">'+av+'</div><button class="btn ghost sm" id="btnPickPhoto" type="button">'+ICONS.cam+' Photo</button>'+(e.photoAssetId?'<button class="btn ghost sm" id="btnRmPhoto" type="button">Retirer</button>':'')+'</div>'+
+      '<div class="field photo-picker"><div class="avatar">'+av+'</div><button class="btn ghost sm" id="btnPickPhoto" type="button">'+ICONS.cam+' Photo</button>'+(e.photoAssetId?'<button class="btn ghost sm" id="btnRmPhoto" type="button">Retirer</button>':'')+'<button class="btn ghost sm" id="btnAvatarIa" type="button">'+(e.avatarAssetId ? 'Nouvel avatar IA' : 'Avatar IA')+'</button>'+(e.avatarAssetId?'<button class="btn ghost sm" id="btnRmAvatar" type="button">Retirer l\'avatar</button>':'')+'</div>'+
       '<div class="field"><label for="eNom">Nom complet</label><input type="text" id="eNom" value="'+esc(e.nom)+'" placeholder="Nom et prénom (français ou arabe)"></div>'+
       bilingualFieldsHtml('e', e, 'ens')+
       '<div class="field"><label>Établissement</label><button type="button" class="pickbtn" id="btnPickEtab2"><span class="'+(etabName(e.etablissementId)?'':'ph')+' t">'+esc(etabName(e.etablissementId)||'Choisir un établissement…')+'</span></button></div>'+
@@ -10748,11 +10996,12 @@
       '<li>Créez vos <b>zones</b>, puis vos <b>établissements</b> et <b>enseignant(e)s</b> (saisie, import CSV/Excel ou fichiers d\'échange).</li>'+
       '<li>Planifiez vos <b>tâches</b> avec le bouton + et générez leurs documents.</li></ol>'+
       '<p>Le bouton de synchronisation (flèches, en haut) envoie et récupère les modifications. Après une mise à jour du carnet, fermez et rouvrez l\'application deux fois.</p>'; } },
-    { id:'taches', t:'Tâches et suivi', h:function(){ return '<p>Une tâche a un type (inspection, visite conseil, réunion, formation, validation des tableaux de service…), une échéance, des horaires et un lieu. Le titre se compose automatiquement.</p>'+
+    { id:'taches', t:'Tâches et suivi', h:function(){ return '<p>Une tâche a un type (inspection, visite conseil, réunion, formation, validation des tableaux de service…), une date (et une date de fin si elle dure plusieurs jours), une heure de départ et un lieu. Le titre se compose automatiquement.</p>'+
+        '<p><b>Qui est concerné ?</b> Inspection, visite conseil et titularisation : un(e) seul(e) enseignant(e). Audit et validation des tableaux de service : un établissement. Formation (en présentiel ou à distance) et réunions : des participant(e)s de plusieurs établissements, déduits de la liste. Cours expérimental : un(e) enseignant(e) présente, les autres assistent. Recherche action : des équipes, chacune avec un thème ou un sous-axe.</p>'+
       '<p>Dans la fiche de la tâche : <b>Suivi</b> (étapes du workflow), <b>Documents</b> (boutons « + » selon le type, plus vos modèles personnalisés), pièces jointes. La poubelle d\'un document le supprime aussi de Google Drive.</p>'+
       '<p>Pour les visites et inspections, aucune lettre n\'est adressée à l\'enseignant(e) ni à la direction ; seule la demande de voiture de service est proposée.</p>'+
       '<p><b>Formation</b> : renseignez l\'encadré « Session de formation » et vos notes ; le rapport de synthèse (modèle 4) est pré-rempli et rédigé par l\'IA.</p>'; } },
-    { id:'documents', t:'Documents et exports', h:function(){ return '<p>Chaque document s\'imprime, s\'exporte en Word (.docx) ou PDF, et peut être ouvert sur Google Docs. Les documents en arabe s\'impriment ou s\'exportent en Word (le PDF direct ne gère pas l\'arabe).</p>'+
+    { id:'documents', t:'Documents et exports', h:function(){ return '<p><b>Brouillons.</b> Un document fermé sans être enregistré reste en brouillon, en tête de « Documents ». Les brouillons sont échangés avec Android et Mac par Google Drive ; « Revenir à la version enregistrée » les annule.</p><p>Chaque document s\'imprime, s\'exporte en Word (.docx) ou PDF, et peut être ouvert sur Google Docs. Les documents en arabe s\'impriment ou s\'exportent en Word (le PDF direct ne gère pas l\'arabe).</p>'+
       '<p>Le logo, la signature et le cachet viennent de Paramètres → Profil. Une image de travers se corrige avec « Pivoter ».</p>'; } },
     { id:'modeles', t:'Modèles de documents et balises', h:function(){ return '<p><b>Modèles par défaut</b> : Paramètres → Modèles de documents. Pour chaque document de l\'application, un logo, des textes de départ et des zones IA.</p>'+
       '<p><b>Mes modèles</b> : créez vos propres documents. Chaque modèle est proposé dans les tâches des types choisis (bouton « + Nom du modèle »). Le texte copié dans le document reste modifiable ; les balises et listes sont remplacées par les données à jour au moment de l\'impression ou de l\'export.</p>'+
@@ -10910,10 +11159,10 @@
       'profil.telephone': p.telephone||'', 'profil.email': p.email||'',
       'app.nom': CT_APP_NAME, 'date.jour': fmtDate(today), 'date.jour_ar': dateLongueAr(today), 'annee_scolaire': anneeScolaireCourante((d&&d.date)||today),
       'doc.date': d&&d.date ? fmtDate(d.date) : '', 'doc.date_ar': d&&d.date ? dateLongueAr(d.date) : '', 'doc.titre': (d&&d.titre)||'',
-      'tache.titre': t.titre||'', 'tache.type': t.taskType ? taskTypeLabel(t) : '', 'tache.type_ar': TT_AR[t.taskType]||'', 'tache.date': t.echeance ? fmtDate(t.echeance) : '', 'tache.date_ar': t.echeance ? dateLongueAr(t.echeance) : '',
+      'tache.titre': t.titre||'', 'tache.type': TT_LABEL[t.taskType]||'', 'tache.type_ar': TT_AR[t.taskType]||'', 'tache.date': t.echeance ? fmtDate(t.echeance) : '', 'tache.date_ar': t.echeance ? dateLongueAr(t.echeance) : '',
       'tache.heure': t.heureDebut||'', 'tache.heure_fin': t.heureFin||'', 'tache.lieu': t.lieu||(et?et.nom:'')||'', 'tache.description': t.description||'', 'tache.statut': WF_LABEL[t.statut]||'',
       'tache.nb_invites': task ? String((t.invites||[]).length) : '', 'tache.lien': t.lienConnexion||'',
-      'etablissement.nom': et ? et.nom : (t.taskType ? taskEtabNames(t) : ''), 'etablissement.nom_ar': et ? etabNameLang('ar', et.id, et.nom) : '', 'etablissement.nom_fr': et ? etabNameLang('fr', et.id, et.nom) : '',
+      'etablissement.nom': et ? et.nom : (t.etablissementNom||''), 'etablissement.nom_ar': et ? etabNameLang('ar', et.id, et.nom) : '', 'etablissement.nom_fr': et ? etabNameLang('fr', et.id, et.nom) : '',
       'etablissement.directeur': et ? (et.directeur||'') : '', 'etablissement.directeur_tel': et ? (et.directeurTel||'') : '', 'etablissement.telephone': et ? (et.telephone||'') : '',
       'etablissement.adresse': et ? (et.adresse||'') : '', 'etablissement.code': et ? (et.codeMassar||'') : '', 'etablissement.zone': zoneOf(et),
       'etablissement.nb_enseignants': et ? String(state.enseignants.filter(function(x){ return x.etablissementId===et.id; }).length) : '',
@@ -10997,7 +11246,7 @@
       if(f.au) lt = lt.filter(function(t){ return (t.echeance||'') && t.echeance <= f.au; });
       lt.sort(function(a,b){ return (a.echeance||'').localeCompare(b.echeance||''); });
       rows = lt.map(function(t, i){ return { n:String(i+1), titre:t.titre||'', type:TT_LABEL[t.taskType]||'', date: t.echeance ? fmtDate(t.echeance) : '', heure: t.heureDebut||'',
-        statut: WF_LABEL[t.statut]||'', etablissement: taskEtabNames(t), enseignant: t.enseignantNom||'', lieu: t.lieu||'', observations:'' }; });
+        statut: WF_LABEL[t.statut]||'', etablissement: t.etablissementNom||etabName(t.etablissementId)||'', enseignant: t.enseignantNom||'', lieu: t.lieu||'', observations:'' }; });
     }
     return rows;
   }
@@ -11044,7 +11293,8 @@
     if(!items.some(function(it){ return it.k==='logo'; })) items.unshift({k:'logo'});
     items.forEach(function(it){
       if(it.k==='blank') blocks.push(P('', {size:6}));
-      else if(it.k==='logo'){ var pf = offProfil(); blocks.push((pf.logoAssetId && assetUrl(pf.logoAssetId)) ? {t:'img', key:'logo', w:110, maxH:26, align:'center'} : {t:'img', key:'ministere', w:100, align:'center'}); }
+      else if(it.k==='logo'){ var pf = offProfil(); blocks.push((pf.logoAssetId && assetUrl(pf.logoAssetId)) ? {t:'img', key:'logo', w:110, maxH: logoComplet() ? 34 : 26, align:'center'} : {t:'img', key:'ministere', w:100, maxH:24, align:'center'}); }
+      else if(it.k==='entete' && logoComplet()) return;
       else if(it.k==='entete') String(state.templates.entete||'').split('\n').filter(Boolean).forEach(function(l){ blocks.push(P([R(l,{b:true})], {align:'center', size:10})); });
       else if(it.k==='signature') blocks.push({t:'sigimg', align: rtl ? 'left' : 'right'});
       else if(it.k==='title') blocks.push(P(ctRuns(it.text, {b:true}), {align: it.align||'center', size:16, before:6, after:6, title:true}));
@@ -11157,8 +11407,7 @@
       (t.lieu || vals['etablissement.nom']) ? 'Lieu / établissement : '+(t.lieu || vals['etablissement.nom']) : '',
       vals['etablissement.directeur'] ? 'Directeur(trice) : '+vals['etablissement.directeur'] : '',
       vals['enseignant.nom'] ? 'Enseignant(e) : '+vals['enseignant.nom']+(vals['enseignant.cadre'] ? ' ('+vals['enseignant.cadre']+')' : '') : '',
-      (t.invites||[]).length ? 'Participant(e)s ('+t.invites.length+') : '+t.invites.map(function(iv){ return iv.nom; }).join(', ') : '',
-      (t.equipes||[]).length ? 'Équipes :\n'+t.equipes.map(function(q){ return '- '+(q.nom||'')+([q.theme,q.sousAxe].filter(Boolean).length ? ' ('+[q.theme,q.sousAxe].filter(Boolean).join(' — ')+')' : '')+' : '+(q.membres||[]).map(function(x){ return x.nom; }).join(', '); }).join('\n') : '',
+      (t.invites||[]).length ? 'Invité(e)s ('+t.invites.length+') : '+t.invites.map(function(iv){ return iv.nom; }).join(', ') : '',
       t.formation && t.formation.sujet ? 'Thème de la formation : '+t.formation.sujet : '',
       t.description ? 'Notes de l\'inspecteur(trice) :\n'+t.description : ''
     ].filter(Boolean).join('\n');
@@ -11416,7 +11665,7 @@
     if(!visits.length){ html += '<div class="empty" style="margin-top:2px;">Aucune visite ou inspection enregistrée pour cet(te) enseignant(e).</div>'; }
     else {
       html += '<div class="rec-list" id="ensVisitList">'+visits.map(function(t){
-        var late = isLate(t.echeance, t.statut);
+        var late = isLate(taskEnd(t), t.statut);
         var sub = [TT_LABEL[t.taskType]||t.taskType, WF_LABEL[t.statut]||t.statut, t.echeance?fmtDate(t.echeance):''].filter(Boolean).join(' · ');
         return '<div class="rec-row" data-visit="'+t.id+'"><div class="avatar" style="'+(late?'color:var(--danger);':'')+'">'+ICONS.folder+'</div>'+
           '<div class="rec-info"><div class="t">'+esc(t.titre)+'</div><div class="s">'+esc(sub)+'</div></div></div>';
@@ -11528,7 +11777,7 @@
     else html += '<div class="rec-list" id="etabEnsList">'+list.map(function(x){
       var sub = [x.ppr ? 'PPR '+x.ppr : '', x.matiere, x.cycle, x.statut==='stagiaire' ? 'Stagiaire' : '', x.telephone].filter(Boolean).join(' · ');
       var tsTag = lastTs[x.id] ? tsStatusTag(lastTs[x.id])+' ' : '';
-      var av = x.photoAssetId ? '<img src="'+assetUrl(x.photoAssetId)+'" alt="">' : initials(x.nom);
+      var av = ensAvatarHtml(x);
       return '<div class="rec-row" data-etabens="'+x.id+'"><div class="avatar'+(x.genre==='F'||x.genre==='H' ? ' g-'+x.genre : '')+'">'+av+'</div>'+
         '<div class="rec-info"><div class="t">'+esc(x.nom)+(x.nomAr && x.nomAr!==x.nom ? ' <span style="font-weight:400;color:var(--ink-faint);">'+esc(x.nomAr)+'</span>' : '')+'</div><div class="s">'+tsTag+esc(sub)+'</div></div></div>';
     }).join('')+'</div>';
@@ -11803,6 +12052,7 @@
     }
     return '<div class="overlay" style="z-index:'+(50+idx)+'" data-overlay="'+idx+'"><div class="sheet" role="dialog" aria-modal="true">'+
       '<div class="sheet-head"><h2>'+esc(m.docType==='custom' ? docLabel(d) : DOC_TYPE_INFO[m.docType].label)+'</h2><button class="icon-btn" data-close-modal="1" aria-label="Fermer">'+ICONS.close+'</button></div>'+
+      (m.restoredFrom ? '<div class="banner info" style="margin-bottom:10px;"><div style="flex:1;"><b>Brouillon repris</b> (modifié : '+esc(fmtWhen(m.restoredFrom))+'), pas encore enregistré dans le document.<div class="btn-row" style="margin-top:8px;justify-content:flex-start;"><button class="btn ghost sm" id="btnDraftRevert" type="button">'+(m.isNew ? 'Abandonner le brouillon' : 'Revenir à la version enregistrée')+'</button></div></div></div>' : '')+
       body+'<div class="btn-row">'+(m.isNew?'':'<button class="btn danger" id="btnDeleteDoc" type="button">Supprimer</button>')+
       '<button class="btn primary" id="btnSaveDoc" type="button">Enregistrer</button></div>'+
       '<div class="section-label" style="margin-top:14px;">Générer un fichier</div>'+
@@ -11828,12 +12078,6 @@
   }
 
   /* ================= wire modal events ================= */
-  /* Nouvelle sélection : les personnes déjà notées gardent leur instantané (établissement d'alors, rôle) et
-     celles qui n'ont pas de fiche dans la base ne sont pas perdues. */
-  function keepPicked(old, list, make){
-    var out = old.filter(function(iv){ return !iv.enseignantId || !state.enseignants.some(function(e){ return e.id===iv.enseignantId; }); });
-    return out.concat(list.map(function(e){ return old.find(function(iv){ return iv.enseignantId===e.id; }) || make(e); }));
-  }
   function wireModalEvents(){
     var bRes = $('btnAutosaveRestore'); if(bRes) bRes.onclick = autosaveRestore;
     var bDrop = $('btnAutosaveDrop'); if(bDrop) bDrop.onclick = function(){ state.autosaveOffer = null; try{ localStorage.removeItem(AUTOSAVE_KEY); }catch(e){} closeTopModal(); };
@@ -11859,6 +12103,8 @@
       var t = state.draftTask, el;
       el=$('fTitre'); if(el) t.titre=el.value; el=$('fEcheance'); if(el) t.echeance=el.value;
       el=$('fHeureDebut'); if(el) t.heureDebut=el.value; el=$('fHeureFin'); if(el) t.heureFin=el.value;
+      el=$('fDateFin'); if(el) t.dateFin=el.value;
+      document.querySelectorAll('#overlayRoot [data-team]').forEach(function(x){ var q = (t.equipes||[])[+x.getAttribute('data-i')]; if(q) q[x.getAttribute('data-team')] = x.value; });
       el=$('fLieu'); if(el) t.lieu=el.value; el=$('fLienConnexion'); if(el) t.lienConnexion=el.value;
       el=$('fDesc'); if(el) t.description=el.value;
       if($('fFoSujet')){
@@ -11866,7 +12112,6 @@
         [['fFoSujet','sujet'],['fFoOrg','organisateur'],['fFoFormateurs','formateurs'],['fFoCible','cible'],['fFoNombre','nombre'],['fFoObjectifs','objectifs'],['fFoAxes','axes'],['fFoDeroulement','deroulement']]
           .forEach(function(pr){ var x = $(pr[0]); if(x) t.formation[pr[1]] = x.value; });
       }
-      (t.equipes||[]).forEach(function(q, i){ [['fEqNom','nom'],['fEqTheme','theme'],['fEqAxe','sousAxe']].forEach(function(pr){ var x = $(pr[0]+i); if(x) q[pr[1]] = x.value; }); });
       el=$('fNotif'); if(el) t.notificationEnvoyee=el.checked;
       el=$('fTituNote'); if(el) t.noteTitularisation=el.value.trim(); el=$('fTituClasse'); if(el) t.classe=el.value;
       /* Les invité(e)s (t.invites) sont mis à jour directement par le sélecteur multiple (voir
@@ -11891,15 +12136,18 @@
       var b = $('btnAutoTitre'); if(b) b.hidden = (fTit.value === state.draftTaskAutoTitle);
     };
     var bAutoT = $('btnAutoTitre'); if(bAutoT) bAutoT.onclick = function(){ syncTaskFields(); state.draftTask.titre = ''; render(); };
-    var selType = $('fTypeSel'); if(selType) selType.onchange = function(){ syncTaskFields(); var t = state.draftTask; t.taskType=selType.value; t.sousType = ''; moveTeacherToInvites(t); render(); };
+    var selType = $('fTypeSel'); if(selType) selType.onchange = function(){ syncTaskFields(); var t = state.draftTask; t.taskType=selType.value; t.sousType=''; moveTeacherToInvites(t);
+      if(t.taskType==='validation_ts' && t.etablissementId) tsLoadEtabTeachers(t);
+      render(); };
+    var fDF = $('fDateFin'); if(fDF) fDF.onchange = function(){ state.draftTask.dateFin = fDF.value; refreshAutoTaskTitle(); };
     var segMod = $('fModSeg'); if(segMod) segMod.querySelectorAll('button').forEach(function(b){ b.onclick=function(){ syncTaskFields(); state.draftTask.modalite=b.getAttribute('data-v'); render(); }; });
-    var bTeam = $('btnAddTeam'); if(bTeam) bTeam.onclick = function(){ syncTaskFields(); var t = state.draftTask; t.equipes = (t.equipes||[]).concat([{ id:'eq_'+uid(), nom:'Équipe '+((t.equipes||[]).length+1), theme:'', sousAxe:'', coordinateur:'', membres:[] }]); render(); };
-    document.querySelectorAll('[data-rmteam]').forEach(function(el){ el.onclick = function(){ syncTaskFields(); state.draftTask.equipes.splice(+el.getAttribute('data-rmteam'), 1); render(); }; });
-    document.querySelectorAll('[data-pickteam]').forEach(function(el){ el.onclick = function(){
-      syncTaskFields(); var i = +el.getAttribute('data-pickteam'), q0 = state.draftTask.equipes[i];
-      openEnsPicker({ multi:true, title:'Membres — '+(q0.nom||'équipe'), selectedIds:(q0.membres||[]).map(function(x){ return x.enseignantId; }), onPickMany:function(list){
+    var bAT = $('btnAddTeam'); if(bAT) bAT.onclick = function(){ syncTaskFields(); var t = state.draftTask; t.equipes = (t.equipes||[]).concat([{id:'eq_'+uid().slice(0,8), nom:'Équipe '+((t.equipes||[]).length+1), theme:'', sousAxe:'', coordinateur:'', membres:[]}]); render(); };
+    document.querySelectorAll('[data-rmteam]').forEach(function(el){ el.onclick = function(){ if(!confirm('Supprimer cette équipe ?')) return; syncTaskFields(); state.draftTask.equipes.splice(+el.getAttribute('data-rmteam'),1); render(); }; });
+    document.querySelectorAll('[data-rmmember]').forEach(function(el){ el.onclick = function(){ syncTaskFields(); var p = el.getAttribute('data-rmmember').split(':'); state.draftTask.equipes[+p[0]].membres.splice(+p[1],1); render(); }; });
+    document.querySelectorAll('[data-pickmembers]').forEach(function(el){ el.onclick = function(){ syncTaskFields(); var i = +el.getAttribute('data-pickmembers'), q0 = state.draftTask.equipes[i];
+      openEnsPicker({ multi:true, title:'Membres — '+(q0.nom||'Équipe'), selectedIds:(q0.membres||[]).map(function(m){ return m.enseignantId; }), onPickMany:function(list){
         var q = state.draftTask.equipes[i], old = q.membres||[];
-        q.membres = keepPicked(old, list, function(e){ return Object.assign(inviteOf(e), { role:'' }); });
+        q.membres = old.filter(function(m){ return !m.enseignantId; }).concat(list.map(function(e){ return old.find(function(m){ return m.enseignantId===e.id; }) || Object.assign(inviteFromEns(e), {role:''}); }));
       }}); }; });
     var segP = $('fPrioSeg'); if(segP) segP.querySelectorAll('button').forEach(function(b){ b.onclick=function(){ syncTaskFields(); state.draftTask.priorite=b.getAttribute('data-v'); render(); }; });
     var segNote = $('fNoteSeg'); if(segNote) segNote.querySelectorAll('button').forEach(function(b){ b.onclick=function(){ syncTaskFields(); state.draftTask.noteGlobale=b.getAttribute('data-v'); render(); }; });
@@ -11911,12 +12159,12 @@
       t.etablissementId=r.id; t.etablissementNom=r.nom;
       if(TASK_TYPES_ETAB_ONLY[t.taskType]){ t.enseignantId=null; t.enseignantNom=''; if(t.taskType==='validation_ts') tsLoadEtabTeachers(t); }
       var ens = t.enseignantId ? state.enseignants.find(function(x){ return x.id===t.enseignantId; }) : null;
-      if(ens && ens.etablissementId && ens.etablissementId!==r.id && t.taskType!=='cours_experimental'){ t.enseignantId=null; t.enseignantNom=''; }
+      if(ens && ens.etablissementId && ens.etablissementId!==r.id){ t.enseignantId=null; t.enseignantNom=''; }
     }); };
-    var bpn = $('btnPickEns'); if(bpn) bpn.onclick = function(){ syncTaskFields(); var t0 = state.draftTask; openEnsPicker({ etabId: t0.taskType==='cours_experimental' ? '' : t0.etablissementId, onPick: function(r){
+    var bpn = $('btnPickEns'); if(bpn) bpn.onclick = function(){ syncTaskFields(); var t0 = state.draftTask; openEnsPicker({ etabId: t0.etablissementId, onPick: function(r){
       var t = state.draftTask;
       t.enseignantId=r.id; t.enseignantNom=r.nom;
-      if(r.etablissementId && etabName(r.etablissementId) && (t.taskType!=='cours_experimental' || !t.etablissementId)){ t.etablissementId=r.etablissementId; t.etablissementNom=etabName(r.etablissementId); }
+      if(r.etablissementId && etabName(r.etablissementId)){ t.etablissementId=r.etablissementId; t.etablissementNom=etabName(r.etablissementId); }
     }}); };
     /* Titularisation : membres du jury (ni l'enseignant(e) concerné(e), ni l'autre membre) et décision. */
     document.querySelectorAll('[data-pickjury]').forEach(function(el){ el.onclick = function(){
@@ -11938,15 +12186,14 @@
     }; });
     var segDec = $('fTituDecSeg'); if(segDec) segDec.querySelectorAll('button').forEach(function(b){ b.onclick=function(){
       syncTaskFields(); var v = b.getAttribute('data-v'); state.draftTask.decision = state.draftTask.decision===v ? '' : v; render(); }; });
-    var bInv = $('btnPickInvites'); if(bInv) bInv.onclick = function(){ syncTaskFields(); var t0 = state.draftTask; openEnsPicker({ multi:true, title:taskPeopleLabel(t0.taskType),
+    var bInv = $('btnPickInvites'); if(bInv) bInv.onclick = function(){ syncTaskFields(); var t0 = state.draftTask; openEnsPicker({ multi:true, title: TASK_TYPES_GROUP[t0.taskType] ? 'Participant(e)s' : 'Enseignant(e)s invité(e)s',
       selectedIds: (t0.invites||[]).map(function(iv){ return iv.enseignantId; }),
       onPickMany: function(list){
-        var t = state.draftTask;
-        if(t.taskType==='cours_experimental' && t.enseignantId) list = list.filter(function(e){ return e.id!==t.enseignantId; });
-        t.invites = keepPicked(t.invites||[], list, inviteOf);
+        var t = state.draftTask, old = t.invites||[];
+        t.invites = old.filter(function(iv){ return !iv.enseignantId; }).concat(list.filter(function(e){ return !(t.taskType==='cours_experimental' && e.id===t.enseignantId); }).map(function(e){ return old.find(function(iv){ return iv.enseignantId===e.id; }) || inviteFromEns(e); }));
       }}); };
-    document.querySelectorAll('[data-rminvite]').forEach(function(el){ el.onclick = function(){ syncTaskFields(); var k = +el.getAttribute('data-rminvite');
-      state.draftTask.invites = (state.draftTask.invites||[]).filter(function(iv, i){ return i!==k; }); render(); }; });
+    document.querySelectorAll('[data-rminvite]').forEach(function(el){ el.onclick = function(){ syncTaskFields(); var id = el.getAttribute('data-rminvite');
+      state.draftTask.invites = (state.draftTask.invites||[]).filter(function(iv){ return iv.enseignantId!==id; }); render(); }; });
     /* Description générée par IA à partir du seul titre (+ le peu de contexte déjà renseigné :
        type de tâche, établissement, enseignant, échéance) — utile pour ne pas laisser les notes
        vides sur une tâche vite créée. Mode « enrichir » standard de aiDraft si des notes existent déjà. */
@@ -11955,7 +12202,8 @@
       var t = state.draftTask;
       if(!(t.titre||'').trim()){ toast('Ajoutez un titre avant de lancer l\'IA.'); return; }
       var ctx = ["Titre : "+t.titre, "Type de tâche : "+(TT_LABEL[t.taskType]||t.taskType||'—')];
-      if(taskEtabNames(t)) ctx.push("Établissement(s) : "+taskEtabNames(t));
+      if(taskEtabList(t).length) ctx.push("Établissement(s) : "+taskEtabList(t).map(function(x){ return x.nom; }).join(', '));
+      if((t.invites||[]).length) ctx.push("Participant(e)s : "+t.invites.length);
       if(t.enseignantNom||ensName(t.enseignantId)) ctx.push("Enseignant(e) : "+(t.enseignantNom||ensName(t.enseignantId)));
       if(t.echeance) ctx.push("Échéance : "+fmtDate(t.echeance));
       var prompt = "Tu es un inspecteur pédagogique au Maroc. À partir de ces informations sur une tâche à réaliser, rédige une description brève et concrète (2-4 lignes, en français, ton professionnel), précisant ce qui est prévu et pourquoi, sans inventer de détails non mentionnés :\n"+ctx.join('\n');
@@ -11965,10 +12213,8 @@
     if(saveBtn) saveBtn.onclick = function(){
       syncTaskFields();
       var t = state.draftTask;
-      var suitAuto = taskTitleIsAuto(t), suitNatif = !!state.draftNativeTitle && t.titre===state.draftNativeTitle;
-      normalizeTask(t);
-      if(suitNatif) t.titre = nativeTaskTitle(t); else if(suitAuto) t.titre = autoTaskTitle(t);
-      t.titre = (t.titre||'').trim() || '(sans titre)';
+      var autoT0 = taskTitleIsAuto(t); normalizeTask(t);
+      t.titre = (autoT0 ? '' : (t.titre||'').trim()) || autoTaskTitle(t) || '(sans titre)';
       state.draftTaskAutoTitle = undefined;
       /* titularisation prononcée : l'enseignant(e) stagiaire devient titulaire */
       var ensTitu = (t.taskType==='titularisation' && t.decision==='admis' && t.enseignantId) ? state.enseignants.find(function(x){ return x.id===t.enseignantId && x.statut==='stagiaire'; }) : null;
@@ -12621,6 +12867,7 @@
     /* -- profil inspecteur -- */
     function syncProfilFields(){
       var p = state.templates.profil, el;
+      el=$('pLogoComplet'); if(el && el.checked!==logoComplet()) p.logoComplet=el.checked;
       el=$('pNom'); if(el) p.nom=el.value; el=$('pGrade'); if(el) p.grade=el.value; el=$('pDoti'); if(el) p.doti=el.value;
       el=$('pCin'); if(el) p.cin=el.value; el=$('pRib'); if(el) p.rib=el.value; el=$('pTel'); if(el) p.telephone=el.value;
       el=$('pEmail'); if(el) p.email=el.value; el=$('pDateRec'); if(el) p.dateRecrutement=el.value;
@@ -12879,6 +13126,13 @@
     var btnEnsWa = $('btnEnsWa'); if(btnEnsWa) btnEnsWa.onclick = function(ev){ if(!waHref(($('eTel')||{}).value)){ ev.preventDefault(); toast('Ajoutez un numéro de téléphone.'); } };
     var btnEnsFicheLink = $('btnEnsFicheLink'); if(btnEnsFicheLink) btnEnsFicheLink.onclick = function(){ syncEnsFields(); openFicheLinkModal(state.draftRecord); };
     var btnPickEtab2 = $('btnPickEtab2'); if(btnPickEtab2) btnPickEtab2.onclick = function(){ syncEnsFields(); openPicker('etablissement', function(r){ state.draftRecord.etablissementId=r.id; }); };
+    var btnAvatarIa = $('btnAvatarIa'); if(btnAvatarIa) btnAvatarIa.onclick = function(){
+      syncEnsFields(); var rec = state.draftRecord; btnAvatarIa.disabled = true; btnAvatarIa.textContent = 'Création…';
+      avatarGenerate(rec).then(function(aid){ if(state.draftRecord!==rec) return; syncEnsFields(); rec.avatarAssetId = aid; render(); toast(rec.photoAssetId ? 'Avatar créé ; la photo reste affichée.' : 'Avatar créé.'); })
+        .catch(function(err){ toast('Avatar non créé : '+err.message+'.'); var b2 = $('btnAvatarIa'); if(b2){ b2.disabled = false; b2.textContent = 'Avatar IA'; } });
+    };
+    var btnRmAvatar = $('btnRmAvatar'); if(btnRmAvatar) btnRmAvatar.onclick = function(){ syncEnsFields(); state.draftRecord.avatarAssetId = null; render(); };
+    var btnAvatarBatch = $('btnAvatarBatch'); if(btnAvatarBatch) btnAvatarBatch.onclick = avatarRunBatch;
     var btnPickPhoto = $('btnPickPhoto'); if(btnPickPhoto) btnPickPhoto.onclick = function(){ syncEnsFields(); $('filePhotoInput').click(); };
     var btnRmPhoto = $('btnRmPhoto'); if(btnRmPhoto) btnRmPhoto.onclick = function(){ syncEnsFields(); state.draftRecord.photoAssetId=null; render(); };
     var btnAddHoraire = $('btnAddHoraire'); if(btnAddHoraire) btnAddHoraire.onclick = function(){ syncEnsFields(); state.draftRecord.horaire.push({jour:'Lundi',debut:'08:00',fin:'09:00',matiere:'',classe:'',salle:''}); render(); };
@@ -13110,6 +13364,13 @@
     };
 
     /* -- document editor -- */
+    syncDocFormFn = syncDocGenericFields;
+    var bRev = $('btnDraftRevert'); if(bRev) bRev.onclick = function(){
+      var m = state.modalStack[state.modalStack.length-1], sv = state.documents.find(function(x){ return x.id===state.draftDoc.id; });
+      draftDiscard(state.draftDoc.id);
+      if(sv){ state.draftDoc = JSON.parse(JSON.stringify(sv)); delete m.restoredFrom; render(); toast('Version enregistrée rétablie.'); }
+      else { var tid = state.draftDoc.taskId; m.dropped = true; closeTopModal(); draftDropAutoTask(tid); toast('Brouillon abandonné.'); }
+    };
     function syncDocGenericFields(){
       var d = state.draftDoc;
       ['dCTitre:titre','dCBody:corps','dObjet:objet','dLieu:lieu','dDate:date','dPresents:presents','dOJ:ordreJour','dPD:pointsDiscutes','dDec:decisions',
@@ -13634,7 +13895,7 @@
       try{ saveLocal('assets'); }catch(e){ delete state.assets[nid]; toast("Espace de stockage de l'application atteint."); return; }
       uploadAssetToDrive(nid);
       removeAsset(id);
-      p[key+'AssetId'] = nid; templatesSet({profil:p}); render(); toast('Image pivotée.');
+      p[key+'AssetId'] = nid; if(key==='logo') delete p.logoComplet; templatesSet({profil:p}); render(); toast('Image pivotée.');
     };
     im.src = a.dataUrl;
   }
@@ -13645,7 +13906,7 @@
       normalizeProfilImage(f0, key==='signature').then(function(f){ return uploadAsset(f); }).then(function(res){
         var p = state.templates.profil, field = key+'AssetId';
         if(p[field]) removeAsset(p[field]);
-        p[field] = res.id;
+        p[field] = res.id; if(key==='logo') delete p.logoComplet;
         templatesSet({profil:p}); render(); toast('Image ajoutée.');
       }).catch(function(err){ toast(assetsErrorMessage(err)); });
     };

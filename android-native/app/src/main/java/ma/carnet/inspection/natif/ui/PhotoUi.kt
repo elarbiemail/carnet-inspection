@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.transformable
@@ -133,5 +134,42 @@ fun SharedPhotoDialog() {
                 }
             }
         }
+    }
+}
+
+/** Avatar illustré de la fiche (affiché seulement en l'absence de vraie photo). */
+@Composable
+fun AvatarIaButton(e: org.json.JSONObject) {
+    val ctx = LocalContext.current
+    val v by Store.version
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val id = e.optString("id")
+    val has = remember(v, id) { Avatars.has(ctx, id) }
+    Row {
+        TextButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                try { Avatars.generate(ctx, e); toast(ctx, if (Photos.has(ctx, id)) "Avatar créé ; la photo reste affichée." else "Avatar créé.") }
+                catch (x: kotlinx.coroutines.CancellationException) { throw x }
+                catch (x: Exception) { toast(ctx, "Avatar non créé : " + (x.message ?: "erreur réseau") + ".") }
+                busy = false
+            }
+        }) { Text(if (busy) "Création de l'avatar…" else if (has) "Nouvel avatar IA" else "Avatar IA") }
+        if (has && !busy) TextButton(onClick = { Avatars.remove(ctx, id) }) { Text("Retirer l'avatar") }
+    }
+}
+
+/** Réglages → IA : création des avatars manquants. */
+@Composable
+fun AvatarsCard() {
+    val ctx = LocalContext.current
+    val v by Store.version
+    val n = remember(v) { Avatars.missing(ctx).size }
+    SectionTitle("Avatars des enseignant(e)s")
+    CardBox {
+        Text("Illustrations créées gratuitement en ligne (Pollinations), partagées avec le Mac et le carnet web à la synchronisation. La vraie photo reste prioritaire. Seuls le genre et la tranche d'âge sont envoyés, jamais le nom.", color = InkFaint, fontSize = 13.sp)
+        Text(Avatars.status.value.ifEmpty { "$n enseignant(e)(s) sans photo ni avatar." }, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+        Button(onClick = { Avatars.runBatch(ctx) }) { Text(if (Avatars.running.value) "Arrêter" else "Générer les avatars manquants") }
     }
 }

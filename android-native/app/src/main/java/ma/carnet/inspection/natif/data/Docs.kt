@@ -34,8 +34,8 @@ object Docs {
         "observation_examen" to listOf("observation", "rapport", "bordereau"),
         "conception_examen" to listOf("rapport", "bordereau"),
         "validation_ts" to listOf("bordereau"),
-        "audit" to listOf("lettre_information", "demande_voiture", "rapport", "bordereau"),
         "titularisation" to listOf("lettre_information", "demande_voiture", "observation", "rapport_inspection", "bordereau"),
+        "audit" to listOf("lettre_information", "demande_voiture", "rapport", "bordereau"),
         "autre" to listOf("rapport", "bordereau")
     )
     val RTL = setOf("presence", "compte_rendu", "attestation", "lettre_information", "bordereau", "plan_action", "demande_voiture", "rapport_formation")
@@ -137,8 +137,7 @@ object Docs {
         val inv = task.arr("invites"); val p = Store.profil()
         val ens = Store.byId("enseignants", task.s("enseignantId"))
         // plusieurs établissements : aucun n'est le lieu de l'activité, le champ « Lieu » reste à compléter
-        val lieu = task.s("lieu").ifEmpty { taskEtabList(task).let { if (it.size == 1) it[0].nom else "" } }
-        val typeAr = TT_AR[Ref.type(task)]?.let { it + if (Ref.type(task) == "formation" && task.s("modalite") == "distance") " عن بعد" else "" }
+        val lieu = task.s("lieu").ifEmpty { taskEtabList(task).singleOrNull()?.nom ?: "" }
         when (type) {
             "presence" -> {
                 val rows = JSONArray()
@@ -159,7 +158,7 @@ object Docs {
             "attestation" -> d.put("beneficiaireNom", taskEnsName(task)).put("fonction", "Enseignant(e)").put("objet", task.s("titre")).put("lieu", lieu).put("texteLibre", "")
             "demande_voiture" -> d.put("destinataire", "المدير الإقليمي").put("objet", "طلب سيارة المصلحة").put("heureDepart", taskTime(task)).put("heureRetour", task.s("heureFin")).put("destination", "").put("corpsLibre", "")
             "lettre_information" -> {
-                d.put("destinataire", "المدير الإقليمي").put("objet", typeAr ?: task.s("titre")).put("lieu", lieu)
+                d.put("destinataire", "المدير الإقليمي").put("objet", TT_AR[Ref.type(task)]?.let { it + if (Ref.type(task) == "formation" && task.s("modalite") == "distance") " عن بعد" else "" } ?: task.s("titre")).put("lieu", lieu)
                 d.put("invites", JSONArray(inv.map { it }))
                 val quand = dateAr(task.s("echeance")) + (if (taskTime(task).isNotEmpty()) " على الساعة " + taskTime(task) else "")
                 if (Ref.type(task) == "titularisation") {
@@ -169,8 +168,8 @@ object Docs {
                         "، وفق الجدولة الزمنية المبينة في الجدول أسفله، وذلك لاتخاذ الإجراءات اللازمة.")
                 } else
                 d.put("corps", if (inv.isNotEmpty())
-                    "يشرفني أن أطلب منكم دعوة السيدات والسادة الأساتذة الواردة أسماؤهم في الجدول أسفله لحضور " + (typeAr ?: "لقاء تربوي") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + "."
-                else "يشرفني أن أخبركم بأنني سأقوم ب" + (typeAr ?: "زيارة تربوية") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + ".")
+                    "يشرفني أن أطلب منكم دعوة السيدات والسادة الأساتذة الواردة أسماؤهم في الجدول أسفله لحضور " + (TT_AR[Ref.type(task)] ?: "لقاء تربوي") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + "."
+                else "يشرفني أن أخبركم بأنني سأقوم ب" + (TT_AR[Ref.type(task)] ?: "زيارة تربوية") + " يوم " + quand + (if (lieu.isNotEmpty()) " ب" + lieu else "") + ".")
             }
             "rapport_inspection" -> {
                 d.put("enseignantNom", taskEnsName(task)).put("lieu", taskEtabName(task).ifEmpty { lieu }).put("classe", "").put("matiere", ens?.s("matiere") ?: "")
@@ -220,10 +219,25 @@ object Docs {
         return "data:$mime;base64," + Base64.encodeToString(b, Base64.NO_WRAP)
     }
 
+    /**
+     * Le logo porte-t-il déjà l'académie et la direction provinciale ? Choix du profil (logoComplet), sinon d'après sa
+     * forme (un en-tête complet est environ deux fois plus large que haut). Même règle sur le web et le Mac.
+     */
+    fun logoComplet(ctx: Context): Boolean {
+        val f = imgFile(ctx, "logo"); if (!f.exists() || f.length() == 0L) return false
+        (Store.profil().opt("logoComplet") as? Boolean)?.let { return it }
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.path, o)
+        return o.outHeight > 0 && o.outWidth.toDouble() / o.outHeight in 1.4..3.0
+    }
+    /** Logo des Paramètres, ou en-tête du ministère livré avec l'application. */
+    fun logoImg(ctx: Context): String = imgData(ctx, "logo")?.let { "<img src=\"$it\" style=\"max-height:${if (logoComplet(ctx)) 34 else 26}mm;max-width:120mm\">" }
+        ?: "<img src=\"entete-ministere.png\" style=\"width:80mm\">"
+
     fun header(ctx: Context, rtl: Boolean): String {
         val p = Store.profil()
-        val logo = imgData(ctx, "logo")
-        val img = if (logo != null) "<img src=\"$logo\" style=\"max-height:26mm;max-width:120mm\">" else "<img src=\"entete-ministere.png\" style=\"width:105mm\">"
+        val img = logoImg(ctx)
+        if (logoComplet(ctx)) return "<div class=\"hd\">$img</div>"
         val acad = p.s("academieAr").ifEmpty { "فاس- مكناس" }; val prov = p.s("provinceAr").ifEmpty { "صفرو" }
         return "<div class=\"hd\">$img" +
             (if (rtl) "<div class=\"b\">الأكاديمية الجهوية للتربية والتكوين لجهة ${h(acad)}</div><div class=\"b\">المديرية الإقليمية ب${h(prov)}</div>"

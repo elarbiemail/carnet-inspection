@@ -46,6 +46,7 @@ object Store {
         } catch (e: Exception) {
             JSONObject()
         }
+        SharedDrafts.init(ctx)
         ensureShape()
         zoneFilter = prefs?.getStringSet("zoneFilter", emptySet())?.toSet() ?: emptySet()
         bump()
@@ -118,6 +119,8 @@ object Store {
             if (o.optString("id") != id) out.put(o) else { archive(coll, o); log("suppression", coll, o) }
         }
         root.put(coll, out)
+        if (coll == "documents") SharedDrafts.discard(id)
+        if (coll == "tasks") dropTaskDrafts(id)
         root.getJSONObject("tombstones").getJSONObject(coll).put(id, now())
         save()
     }
@@ -224,8 +227,12 @@ object Store {
             if (o.optString("id") in set) { tb.put(o.optString("id"), ts); archive(coll, o); log("suppression", coll, o, "Suppression en lot") } else out.put(o)
         }
         root.put(coll, out)
+        ids.forEach { if (coll == "documents") SharedDrafts.discard(it) else if (coll == "tasks") dropTaskDrafts(it) }
         save()
     }
+
+    /** Tâche supprimée : les brouillons de ses nouveaux documents n'ont plus d'objet. */
+    private fun dropTaskDrafts(id: String) { SharedDrafts.list().filter { it.s("taskId") == id && it.optBoolean("isNew") }.forEach { SharedDrafts.discard(it.s("id")) } }
 
     /** Modifie plusieurs enregistrements d'un coup (updatedAt mis à jour pour chacun). */
     fun updateMany(coll: String, ids: Collection<String>, change: (JSONObject) -> Unit) {
@@ -287,15 +294,13 @@ object Store {
                 val id = inv.optJSONObject(i)?.s("enseignantId") ?: ""
                 if (id.isNotEmpty()) { linked = true; if (id in enIds) inScope = true }
             }
-            t.arr("equipes").flatMap { it.arr("membres") }.forEach { m ->
-                val id = m.s("enseignantId"); if (id.isNotEmpty()) { linked = true; if (id in enIds) inScope = true }
-            }
+            t.arr("equipes").flatMap { it.arr("membres") }.forEach { m -> if (m.s("enseignantId").isNotEmpty()) { linked = true; if (m.s("enseignantId") in enIds) inScope = true } }
             if (linked) inScope else "__none" in zoneFilter
         }
     }
 
     // ---------- import / export ----------
-    data class ImportReport(val added: Int, val updated: Int, val removed: Int)
+    data class ImportReport(val added: Int, val updated: Int, val removed: Int, val drafts: Int = 0)
 
     /**
      * Fusionne une sauvegarde du carnet web (ou de cette application) avec les données locales :
@@ -347,9 +352,10 @@ object Store {
             if (remote.has(k) && (!root.has(k) || root.isNull(k))) root.put(k, remote.get(k))
         }
         mergeLog(remote)
+        val drafts = SharedDrafts.mergeRemote(remote)
         if (added + updated + removed > 0) log("synchronisation", "", null, "Fusion de données : $added ajout(s), $updated mise(s) à jour, $removed suppression(s)")
         save()
-        return ImportReport(added, updated, removed)
+        return ImportReport(added, updated, removed, drafts)
     }
 
     /** Retient les pièces jointes retirées d'une fiche (« attRemoved »), pour que la fusion ne les fasse pas revenir. */
@@ -390,6 +396,7 @@ object Store {
         val copy = JSONObject(root.toString())
         copy.put("exportedAt", now())
         copy.put("source", "carnet-natif")
+        SharedDrafts.exportInto(copy)
         return copy.toString(2)
     }
 }

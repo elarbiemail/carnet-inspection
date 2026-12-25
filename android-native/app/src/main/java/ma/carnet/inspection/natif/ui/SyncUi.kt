@@ -70,7 +70,8 @@ fun rememberDriveSyncer(): (Boolean) -> Unit {
         if (ma.carnet.inspection.natif.data.Exchange.auto(ctx)) try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ma.carnet.inspection.natif.data.Exchange.driveSync(ctx, token, true) } } catch (_: Throwable) {}
         SyncState.ok.value = true
         SyncState.msg.value = (if (r.created) "Sauvegarde créée sur Google Drive." else "Synchronisé avec Google Drive.") +
-            (r.imported?.let { if (it.added + it.updated + it.removed > 0) " Reçu : ${it.added} ajout(s), ${it.updated} mise(s) à jour, ${it.removed} suppression(s)." else "" } ?: "")
+            (r.imported?.let { if (it.added + it.updated + it.removed > 0) " Reçu : ${it.added} ajout(s), ${it.updated} mise(s) à jour, ${it.removed} suppression(s)." else "" } ?: "") +
+            (r.imported?.drafts?.let { if (it > 0) " $it brouillon(s) reçu(s) d'un autre appareil (voir Documents)." else "" } ?: "")
     }
     suspend fun exec(token: String, action: suspend (String) -> Unit) {
         try { SyncState.busy.value = true; action(token) }

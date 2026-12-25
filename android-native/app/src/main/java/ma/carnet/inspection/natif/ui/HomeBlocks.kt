@@ -72,7 +72,7 @@ fun HomeEditScreen() {
 @Composable
 fun WeekTasksBlock(tasks: List<org.json.JSONObject>) {
     val mon = LocalDate.now().with(DayOfWeek.MONDAY)
-    val week = tasks.mapNotNull { t -> parseDate(t.s("echeance"))?.let { d -> if (!d.isBefore(mon) && d.isBefore(mon.plusDays(7))) d to t else null } }
+    val week = tasks.flatMap { t -> taskDays(t).filter { d -> !d.isBefore(mon) && d.isBefore(mon.plusDays(7)) }.map { d -> d to t } }
         .sortedBy { it.first.toString() + taskTime(it.second) }
     SectionTitle("Tâches de la semaine")
     if (week.isEmpty()) { EmptyState("Aucune tâche cette semaine."); return }

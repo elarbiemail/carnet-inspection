@@ -2,6 +2,7 @@
 
 package ma.carnet.inspection.natif.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,18 +24,30 @@ import android.net.Uri
 import ma.carnet.inspection.natif.data.*
 import org.json.JSONObject
 
-val PriveColor = Color(0xFF8A5A00)
+val PriveColor = Color(EtabCat.PRIVE.argb)
+val EtabCat.color: Color get() = Color(argb)
+
+/** Pastille de couleur de la catégorie d'un établissement. */
+@Composable
+fun CatDot(e: JSONObject?) { Box(Modifier.padding(end = 6.dp).size(9.dp).background(e?.let { EtabCat.of(it).color } ?: InkFaint, androidx.compose.foundation.shape.CircleShape)) }
+
+@Composable
+fun CatLegend() {
+    Row(Modifier.horizontalScrollRow().padding(top = 4.dp)) { EtabCat.entries.forEach { c ->
+        Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.padding(end = 5.dp).size(9.dp).background(c.color, androidx.compose.foundation.shape.CircleShape)); Text(c.label, color = InkFaint, fontSize = 11.5.sp, maxLines = 1, softWrap = false) } } }
+}
 
 @Composable
 fun EtabRow(e: JSONObject, nEns: Int, sel: Sel? = null) {
     val ctx = LocalContext.current
+    val cat = EtabCat.of(e)
     val body: @Composable ColumnScope.() -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Avatar(e.s("nom"), if (e.s("type") == "prive") PriveColor else Brand, tel = e.s("directeurTel").ifEmpty { e.s("telephone") }, contactName = e.s("directeur").ifEmpty { e.s("nom") }, photoId = e.s("id"))
+            Avatar(e.s("nom"), cat.color, tel = e.s("directeurTel").ifEmpty { e.s("telephone") }, contactName = e.s("directeur").ifEmpty { e.s("nom") }, photoId = e.s("id"))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 MarqueeText(e.s("nom"), fontWeight = FontWeight.SemiBold)
                 Row(Modifier.padding(top = 2.dp)) {
-                    Tag(if (e.s("type") == "prive") "Privé" else "Public", if (e.s("type") == "prive") PriveColor else Brand)
+                    Tag(cat.label, cat.color)
                     Tag(Ref.ETAB_CYCLES[e.s("cycle")] ?: "", Earth)
                 }
                 MarqueeText(listOf("$nEns enseignant(s)", e.s("directeur").let { if (it.isEmpty()) "" else "Dir. $it" }).filter { it.isNotEmpty() }.joinToString(" · "),
@@ -58,7 +71,7 @@ fun EtabsScreen(byZone: Boolean = true) {
     val ens = remember(v) { Store.enseignants() }
     val zones = remember(v) { Store.list("zones").sortedBy { norm(it.s("nom")) } }
     val nq = norm(q)
-    val list = etabs.filter { (ty.isEmpty() || (if (ty == "prive") it.s("type") == "prive" else it.s("type") != "prive")) &&
+    val list = etabs.filter { (ty.isEmpty() || EtabCat.of(it).name == ty) &&
         (nq.isEmpty() || norm(listOf(it.s("nom"), it.s("nomAr"), it.s("nomFr"), it.s("directeur")).joinToString(" ")).contains(nq)) }
     val sel = rememberSel()
     var askDel by remember { mutableStateOf(false) }
@@ -73,7 +86,8 @@ fun EtabsScreen(byZone: Boolean = true) {
                 Spacer(Modifier.height(8.dp)); ZoneFilterBar()
                 SearchField(q, { q = it }, "Nom, directeur…")
                 Spacer(Modifier.height(6.dp))
-                ChipRow(Ref.ETAB_TYPES, ty, { ty = it }, "Tous")
+                ChipRow(EtabCat.entries.associate { c -> c.name to c.label }, ty, { ty = it }, "Tous")
+                CatLegend()
             }
             val groups = if (!byZone) listOf(Triple("__all", "Tous les établissements", list)) else zones.map { z -> Triple(z.s("id"), z.s("nom"), list.filter { it.s("zoneId") == z.s("id") }) } +
                 listOf(Triple("__none", "Sans zone", list.filter { e -> zones.none { it.s("id") == e.s("zoneId") } }))
@@ -107,9 +121,8 @@ fun EtabDetailScreen(id: String) {
                 Text(e.s("nom"), fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (e.s("nomAr").isNotEmpty() && e.s("nomAr") != e.s("nom")) Text(e.s("nomAr"), color = InkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.padding(top = 4.dp)) {
-                    Tag(if (e.s("type") == "prive") "Privé" else "Public", if (e.s("type") == "prive") PriveColor else Brand)
+                    Tag(EtabCat.of(e).label, EtabCat.of(e).color)
                     Tag(Ref.ETAB_CYCLES[e.s("cycle")] ?: "", Earth)
-                    if (e.optBoolean("pionnier")) Tag("Collège pionnier", Color(0xFF7A5BB5))
                 }
                 InfoRow("Zone", zoneName(e.s("zoneId"))); InfoRow("Code MASSAR", e.s("codeMassar")); InfoRow("Adresse", e.s("adresse")); InfoRow("Téléphone", e.s("telephone"))
                 if (e.s("telephone").isNotEmpty()) TextButton(onClick = { dial(ctx, e.s("telephone")) }) { Icon(Icons.Default.Call, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Appeler l'établissement", maxLines = 1, softWrap = false) }
@@ -131,7 +144,7 @@ fun EtabDetailScreen(id: String) {
             SectionTitle("Enseignant(e)s affecté(e)s (${ens.size}) · ${ens.count { it.s("genre") == "F" }} F · ${ens.count { it.s("genre") == "H" }} H")
             ens.forEach { TeacherRow(it) }
             OutlinedButton(onClick = { Nav.push(Scr.EnsEdit(null, id)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Icon(Icons.Default.Add, null); Text("Ajouter un(e) enseignant(e)") }
-            val tasks = Store.list("tasks").filter { x -> taskEtabList(x).any { it.id == id } }.sortedByDescending { it.s("echeance") }
+            val tasks = remember(v, id) { Store.list("tasks").filter { t -> taskEtabList(t).any { it.id == id } } }.sortedByDescending { it.s("echeance") }
             SectionTitle("Tâches (${tasks.size})")
             tasks.take(30).forEach { TaskCard(it) }
             OutlinedButton(onClick = { Nav.push(Scr.TaskEdit(null, etabId = id)) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Icon(Icons.Default.Add, null); Text("Nouvelle tâche dans cet établissement") }

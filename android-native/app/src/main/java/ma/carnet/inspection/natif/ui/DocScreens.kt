@@ -119,8 +119,10 @@ fun DocEditScreen(docId: String?, taskId: String, type: String, tplId: String?) 
     val scope = rememberCoroutineScope()
     val task = remember(taskId) { Store.byId("tasks", taskId) ?: JSONObject().put("id", taskId) }
     val orig = remember(docId) { docId?.let { Store.byId("documents", it) } }
+    // brouillon plus récent que le document enregistré (rédaction interrompue, ou commencée sur le web ou le Mac)
+    val draft0 = remember(docId) { docId?.let { SharedDrafts.find(it) }?.takeIf { dr -> dr.optJSONObject("doc") != null && (orig == null || (SharedDrafts.newer(dr, orig) && !SharedDrafts.same(dr.getJSONObject("doc"), orig))) } }
     val d = remember(docId) {
-        mutableStateOf(if (orig != null) JSONObject(orig.toString()) else {
+        mutableStateOf(if (draft0 != null) JSONObject(draft0.getJSONObject("doc").toString()) else if (orig != null) JSONObject(orig.toString()) else {
             val tpl = tplId?.let { id -> CustomTpl.templates().firstOrNull { it.s("id") == id } }
             Docs.defaultDoc(task, type, tpl).also { nd -> if (tpl != null) { nd.put("aiZones", JSONArray(tpl.optJSONArray("aiZones")?.toString() ?: "[]")); nd.put("aiValues", JSONObject()) } }
         })
@@ -130,10 +132,31 @@ fun DocEditScreen(docId: String?, taskId: String, type: String, tplId: String?) 
     fun g(k: String): String { tick; return d.value.s(k) }
     var aiBusy by remember { mutableStateOf("") }
     var askDelete by remember { mutableStateOf(false) }
-    DraftGuard("doc:" + (docId ?: ("new-$taskId-$type")), d, tick, { tick++ }) { Nav.stack.any { it is Scr.DocEdit && it.id == docId && it.taskId == taskId && it.type == type } }
+    val baseline = remember(docId) { if (orig == null && draft0 == null) JSONObject(d.value.toString()) else null }
+    var restored by remember(docId) { mutableStateOf(draft0?.s("updatedAt") ?: "") }
+    /** Vrai une fois le document enregistré, supprimé ou le brouillon abandonné : plus rien à garder en quittant. */
+    val closed = remember(docId) { booleanArrayOf(false) }
+    val touched = remember(docId) { booleanArrayOf(false) }
+    var offer by remember(docId) { mutableStateOf(if (docId == null) SharedDrafts.findNew(taskId, type, tplId) else null) }
+    LaunchedEffect(tick) { if (tick > 0) { touched[0] = true; kotlinx.coroutines.delay(600); if (!closed[0]) SharedDrafts.edit(d.value, orig, baseline) } }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(docId, owner) {
+        SharedDrafts.editingId = d.value.s("id")
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, ev -> if (ev == androidx.lifecycle.Lifecycle.Event.ON_STOP && touched[0] && !closed[0]) SharedDrafts.edit(d.value, orig, baseline) }
+        owner.lifecycle.addObserver(obs)
+        onDispose {
+            owner.lifecycle.removeObserver(obs)
+            if (touched[0] && !closed[0] && SharedDrafts.edit(d.value, orig, baseline)) toast(ctx, "Brouillon conservé — voir Documents.")
+            if (SharedDrafts.editingId == d.value.s("id")) SharedDrafts.editingId = null
+        }
+    }
+    offer?.let { o -> AlertDialog(onDismissRequest = { offer = null }, title = { Text("Reprendre le brouillon ?") },
+        text = { Text("Un document du même type a été commencé pour cette tâche (" + SharedDrafts.ago(o.s("updatedAt")) + ", " + o.s("device").ifEmpty { "autre appareil" } + ").") },
+        confirmButton = { TextButton(onClick = { offer = null; Nav.replace(Scr.DocEdit(o.s("id"), taskId, type, tplId)) }) { BtnText("Reprendre", maxLines = 1, softWrap = false) } },
+        dismissButton = { TextButton(onClick = { offer = null }) { BtnText("Nouveau document", maxLines = 1, softWrap = false) } }) }
     var pickTeachers by remember { mutableStateOf<String?>(null) }
     val rtl = Docs.isRtl(d.value)
-    fun save(): String { Store.upsert("documents", d.value); return d.value.s("id") }
+    fun save(): String { closed[0] = true; Store.upsert("documents", d.value); SharedDrafts.discard(d.value.s("id")); return d.value.s("id") }
     fun runAi(key: String, prompt: String, apply: (String) -> Unit) {
         if (!Ai.ready(ctx)) { toast(ctx, Ai.NOT_READY); return }
         aiBusy = key
@@ -148,6 +171,15 @@ fun DocEditScreen(docId: String?, taskId: String, type: String, tplId: String?) 
         TextButton(onClick = { save(); toast(ctx, "Document enregistré."); Nav.pop() }) { BtnText("Enregistrer", color = OnBrand, fontWeight = FontWeight.Bold) }
     }) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(14.dp)) {
+            if (restored.isNotEmpty()) CardBox {
+                Text("Brouillon repris", fontWeight = FontWeight.SemiBold)
+                Text("Dernière modification " + SharedDrafts.ago(restored) + " — pas encore enregistrée dans le document.", color = InkFaint, fontSize = 12.5.sp)
+                TextButton(onClick = {
+                    SharedDrafts.discard(d.value.s("id"))
+                    if (orig != null) { d.value = JSONObject(orig.toString()); restored = ""; tick++; toast(ctx, "Version enregistrée rétablie.") }
+                    else { closed[0] = true; toast(ctx, "Brouillon abandonné."); Nav.pop() }
+                }) { BtnText(if (orig != null) "Revenir à la version enregistrée" else "Abandonner le brouillon") }
+            }
             if (rtl) Text("Document rédigé en arabe.", color = InkFaint, fontSize = 12.sp)
             Docs.fields(type).forEach { f ->
                 when (f.kind) {
@@ -226,7 +258,7 @@ fun DocEditScreen(docId: String?, taskId: String, type: String, tplId: String?) 
             Spacer(Modifier.height(40.dp))
         }
     }
-    if (askDelete) ConfirmDialog("Supprimer le document ?", "Le document sera supprimé.", onDismiss = { askDelete = false }) { Store.delete("documents", d.value.s("id")); Nav.pop() }
+    if (askDelete) ConfirmDialog("Supprimer le document ?", "Le document sera supprimé.", onDismiss = { askDelete = false }) { closed[0] = true; Store.delete("documents", d.value.s("id")); Nav.pop() }
     pickTeachers?.let { key ->
         MultiTeacherPicker(initial = emptySet(), etabId = task.s("etablissementId"), onDismiss = { pickTeachers = null }) { picked ->
             val arr = d.value.optJSONArray(key) ?: JSONArray().also { d.value.put(key, it) }
@@ -344,6 +376,31 @@ fun PreviewWithExport(title: String, html: String, name: String, landscape: Bool
     }
 }
 
+// ---------------- Brouillons (partagés avec le web et le Mac) ----------------
+@Composable
+fun DraftsBar() {
+    val dv by SharedDrafts.version
+    val items = remember(dv) { SharedDrafts.list() }
+    var drop by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    if (items.isEmpty()) return
+    CardBox {
+        Text("Brouillons non enregistrés (${items.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        items.forEach { r ->
+            val t = Store.byId("tasks", r.s("taskId"))
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Text(SharedDrafts.label(r), fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+                Text(listOf(t?.s("titre") ?: "", "modifié " + SharedDrafts.ago(r.s("updatedAt")), r.s("device")).filter { it.isNotEmpty() }.joinToString(" · "), color = InkFaint, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { if (t == null) toast(ctx, "La tâche de ce brouillon n'est pas encore sur ce téléphone : synchronisez d'abord.") else Nav.push(Scr.DocEdit(r.s("id"), r.s("taskId"), r.s("docType"), null)) }) { Text("Reprendre", maxLines = 1, softWrap = false) }
+                    TextButton(onClick = { drop = r.s("id") }) { BtnText("Abandonner", maxLines = 1, softWrap = false) }
+                }
+            }
+        }
+    }
+    drop?.let { id -> ConfirmDialog("Abandonner ce brouillon ?", "Les modifications non enregistrées seront perdues sur tous vos appareils. Le document enregistré n'est pas touché.", onDismiss = { drop = null }) { SharedDrafts.discard(id); drop = null } }
+}
+
 // ---------------- Tous les documents ----------------
 @Composable
 fun DocsAllScreen() {
@@ -360,6 +417,7 @@ fun DocsAllScreen() {
     }) { pad ->
         LazyColumn(Modifier.padding(pad).padding(horizontal = 14.dp)) {
             item { Spacer(Modifier.height(8.dp)); SearchField(q, { q = it }, "Rechercher un document…"); ChipRow(Docs.LABELS, ty, { ty = it }, "Tous") }
+            item { DraftsBar() }
             if (list.isEmpty()) item { EmptyState("Aucun document.") }
             items(list, key = { it.s("id") }) { d ->
                 val t = Store.byId("tasks", d.s("taskId"))
@@ -385,7 +443,8 @@ fun MultiTeacherPicker(initial: Set<String>, etabId: String, onDismiss: () -> Un
     var gen by remember { mutableStateOf("") }
     var onlySel by remember { mutableStateOf(false) }
     val sel = remember { mutableStateListOf<String>().apply { addAll(initial - exclude) } }
-    val all = remember { Store.enseignants().filter { it.s("id") !in exclude } }
+    // les personnes déjà choisies restent proposées même si le filtre de zones les masque
+    val all = remember { (Store.enseignants() + Store.list("enseignants").filter { it.s("id") in initial }).distinctBy { it.s("id") }.filter { it.s("id") !in exclude } }
     val zones = remember { Store.list("zones").sortedBy { norm(it.s("nom")) } }
     val etabs = remember { Store.etabs().sortedBy { norm(it.s("nom")) } }
     val etabZone = remember { etabs.associate { it.s("id") to it.s("zoneId") } }
@@ -395,12 +454,9 @@ fun MultiTeacherPicker(initial: Set<String>, etabId: String, onDismiss: () -> Un
             Column(Modifier.padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Fermer") }
-                    val nEt = Store.list("enseignants").filter { it.s("id") in sel }.map { it.s("etablissementId") }.filter { it.isNotEmpty() }.toSet().size
-                    Column(Modifier.weight(1f)) {
-                        Text("Choisir des enseignant(e)s (${sel.size})", style = MaterialTheme.typography.titleMedium)
-                        if (nEt > 0) Text("$nEt établissement(s)", color = InkFaint, fontSize = 12.sp)
-                    }
-                    TextButton(onClick = { onDone(Store.list("enseignants").filter { it.s("id") in sel }) }) { BtnText("Valider", maxLines = 1, softWrap = false) }
+                    val nEt = all.filter { it.s("id") in sel }.map { it.s("etablissementId") }.filter { it.isNotEmpty() }.distinct().size
+                    Text("${sel.size} enseignant(e)(s)" + if (nEt > 0) " · $nEt établissement(s)" else "", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onDone(all.filter { it.s("id") in sel }) }) { BtnText("Valider", maxLines = 1, softWrap = false) }
                 }
                 SearchField(q, { q = it }, "Rechercher…")
                 if (zones.isNotEmpty()) SelectField("Zone", zones.associate { it.s("id") to it.s("nom") }, zone, { zone = it; if (etab.isNotEmpty() && zone.isNotEmpty() && etabZone[etab] != zone) etab = "" }, allowEmpty = true)

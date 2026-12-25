@@ -30,8 +30,6 @@ data class BData(val k: String, val g: String, val l: String, val kind: String, 
 
 private fun count(items: List<JSONObject>, key: (JSONObject) -> String) = items.groupingBy(key).eachCount()
 private fun top(m: Map<String, Int>, n: Int = 12) = m.entries.sortedByDescending { it.value }.take(n).map { it.key to it.value }
-/** Une tâche qui réunit plusieurs établissements compte une fois pour chacun. */
-private fun countMany(items: List<JSONObject>, keys: (JSONObject) -> List<String>) = items.flatMap { keys(it).distinct() }.groupingBy { it }.eachCount()
 private fun ordered(keys: List<String>, m: Map<String, Int>) = keys.map { it to (m[it] ?: 0) }
 private fun zoneOfEtab(id: String) = zoneName(Store.byId("etablissements", id)?.s("zoneId")).ifEmpty { "Sans zone" }
 
@@ -42,8 +40,8 @@ val BILAN_DATA = listOf(
     },
     BData("statut", "Tâches de la période", "Avancement (statut)", "ord") { l, _, _ -> Ref.WORKFLOW.map { (k, lab) -> lab to l.count { Ref.statut(it) == k } } },
     BData("type", "Tâches de la période", "Par type d'activité", "cat") { l, _, _ -> top(count(l) { Ref.TASK_TYPES[Ref.type(it)] ?: "Autre" }) },
-    BData("etab", "Tâches de la période", "Par établissement", "cat") { l, _, _ -> top(countMany(l) { t -> taskEtabList(t).map { it.nom }.ifEmpty { listOf("Non renseigné") } }, 10) },
-    BData("zone", "Tâches de la période", "Par zone", "cat") { l, _, _ -> top(countMany(l) { t -> taskEtabList(t).filter { it.id.isNotEmpty() }.map { zoneOfEtab(it.id) }.ifEmpty { listOf("Sans établissement") } }) },
+    BData("etab", "Tâches de la période", "Par établissement", "cat") { l, _, _ -> top(count(l.flatMap { t -> taskEtabList(t).map { x -> JSONObject().put("n", x.nom) }.ifEmpty { listOf(JSONObject().put("n", "Non renseigné")) } }) { it.s("n") }, 10) },
+    BData("zone", "Tâches de la période", "Par zone", "cat") { l, _, _ -> top(count(l) { taskEtabList(it).filter { x -> x.id.isNotEmpty() }.map { x -> zoneOfEtab(x.id) }.distinct().let { z -> if (z.size > 1) "Plusieurs zones" else z.firstOrNull() ?: "Sans établissement" } }) },
     BData("note", "Tâches de la période", "Appréciations des inspections", "ord") { l, _, _ -> ordered(Ref.NOTE_SCALE, count(l.filter { it.s("noteGlobale").isNotEmpty() }) { it.s("noteGlobale") }) },
     BData("jour", "Tâches de la période", "Jours de la semaine", "ord") { l, _, _ -> ordered(Ref.JOURS, count(l.filter { parseDate(it.s("echeance")) != null }) { Ref.JOURS.getOrElse(parseDate(it.s("echeance"))!!.dayOfWeek.value - 1) { "" } }) },
     BData("moment", "Tâches de la période", "Moment de la journée", "ord") { l, _, _ ->
