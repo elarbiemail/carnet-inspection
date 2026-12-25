@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -16,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -49,6 +53,8 @@ fun ScanScreen(ensId: String, etabId0: String, taskId: String) {
     var qui by remember { mutableStateOf(false) }
     var remplacer by remember { mutableStateOf(false) }
     var zoom by remember { mutableStateOf(false) }
+    var edit by remember { mutableIntStateOf(-1) }
+    var liste by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
 
     fun travail(msg: String, f: suspend () -> Unit) {
@@ -130,7 +136,7 @@ fun ScanScreen(ensId: String, etabId0: String, taskId: String) {
                     if (dossiers.isEmpty()) TextButton(onClick = { assembler() }, enabled = !busy) { BtnText("Saisir les séances à la main", maxLines = 1, softWrap = false) }
                 }
             }
-            if (dossiers.size > 1) ChipRow(dossiers.indices.associate { i -> i.toString() to ((if (dossiers[i].ok) "✓ " else "") + (Store.byId("enseignants", dossiers[i].ensId)?.s("nom") ?: "Feuille ${i + 1}")) }, sel.toString(), { if (it.isNotEmpty()) sel = it.toInt() }, null)
+            if (dossiers.size > 1) ChipRow(dossiers.indices.associate { i -> i.toString() to ((if (dossiers[i].ok) "✓ " else "") + (Store.byId("enseignants", dossiers[i].ensId)?.s("nom") ?: "Feuille ${i + 1}")) }, sel.toString(), { if (it.isNotEmpty()) { sel = it.toInt(); edit = -1 } }, null)
             dossiers.getOrNull(sel)?.let { d ->
                 val e = Store.byId("enseignants", d.ensId); val aVoir = d.lignes.count { !it.optBoolean("sur", true) }
                 CardBox {
@@ -160,17 +166,20 @@ fun ScanScreen(ensId: String, etabId0: String, taskId: String) {
                     SectionTitle("Séances (${d.lignes.size}) · " + if (aVoir == 0) "tout est vérifié" else "$aVoir à vérifier", Modifier.weight(1f))
                     if (aVoir > 0) TextButton(onClick = { d.lignes.filter { it.s("classe").isNotBlank() }.forEach { it.put("sur", true) }; tick++ }) { BtnText("Tout vérifié", maxLines = 1, softWrap = false) }
                 }
-                d.lignes.forEachIndexed { i, l -> key(d, l) { CardBox {
+                GrilleSeances(d.lignes, edit, tick, { edit = if (edit == it) -1 else it }) { j, a, b -> d.lignes.add(JSONObject().put("jour", j).put("debut", a).put("fin", b).put("classe", "").put("salle", "").put("sur", true)); edit = d.lignes.size - 1; tick++ }
+                if (!liste) Text("Touchez une séance pour la corriger, une case vide pour en ajouter une.", fontSize = 12.sp, color = InkFaint)
+                d.lignes.toList().forEachIndexed { i, l -> if (liste || i == edit) key(d, l) { CardBox {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val sur = l.optBoolean("sur", true)
                         IconButton(onClick = { l.put("sur", !sur); tick++ }) { Icon(if (sur) Icons.Default.Check else Icons.Default.Warning, if (sur) "Vérifié" else "À vérifier", tint = if (sur) Brand else Warn) }
                         Box(Modifier.weight(1f)) { SelectField("Jour", Ref.JOURS.associateWith { it }, l.s("jour"), { l.put("jour", it); tick++ }) }
-                        IconButton(onClick = { d.lignes.removeAt(i); tick++ }) { Icon(Icons.Default.Delete, "Retirer", tint = Danger) }
+                        IconButton(onClick = { d.lignes.removeAt(i); edit = -1; tick++ }) { Icon(Icons.Default.Delete, "Retirer", tint = Danger) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { TimeField("Début", l.s("debut"), { l.put("debut", it); tick++ }, Modifier.weight(1f)); TimeField("Fin", l.s("fin"), { l.put("fin", it); tick++ }, Modifier.weight(1f)) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { TextFieldRow("Classe", l.s("classe"), { l.put("classe", it).put("sur", true); tick++ }, modifier = Modifier.weight(1.6f)); TextFieldRow("Salle", l.s("salle"), { l.put("salle", it); tick++ }, modifier = Modifier.weight(1f)) }
                 } } }
-                OutlinedButton(onClick = { val z = d.lignes.lastOrNull(); d.lignes.add(JSONObject().put("jour", z?.s("jour") ?: "Lundi").put("debut", z?.s("fin")?.ifEmpty { null } ?: "08:00").put("fin", "").put("classe", "").put("salle", z?.s("salle") ?: "").put("sur", true)); tick++ }) { Icon(Icons.Default.Add, null); Text("Ajouter une séance") }
+                TextButton(onClick = { liste = !liste }) { BtnText(if (liste) "Masquer la liste" else "Liste détaillée des séances", maxLines = 1, softWrap = false) }
+                OutlinedButton(onClick = { val z = d.lignes.lastOrNull(); d.lignes.add(JSONObject().put("jour", z?.s("jour") ?: "Lundi").put("debut", z?.s("fin")?.ifEmpty { null } ?: "08:00").put("fin", "").put("classe", "").put("salle", z?.s("salle") ?: "").put("sur", true)); edit = d.lignes.size - 1; tick++ }) { Icon(Icons.Default.Add, null); Text("Ajouter une séance") }
                 if (d.pages.any { pages.getOrNull(it)?.deja == false }) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(joindre, { joindre = it }); Text("Joindre le scan à la fiche", fontSize = 13.sp) }
                 if (aVoir > 0) Text("Les séances non confirmées porteront « à vérifier » et resteront en attente au contrôle.", fontSize = 12.sp, color = InkFaint)
                 Button(onClick = { if (e != null && e.arr("horaire").isNotEmpty() && !d.ok) remplacer = true else enregistrer(d) }, enabled = !busy && e != null && d.lignes.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text(if (d.ok) "Enregistrer de nouveau" else "Enregistrer et contrôler") }
@@ -183,5 +192,29 @@ fun ScanScreen(ensId: String, etabId0: String, taskId: String) {
     }
     if (qui) PickerDialog("À qui est cette feuille ?", Store.list("enseignants").let { l -> if (etabId.isEmpty()) l else l.filter { it.s("etablissementId") == etabId } + l.filter { it.s("etablissementId") != etabId } }, { it.s("nom") }, { listOf(it.s("ppr"), etabName(it.s("etablissementId"))).filter { x -> x.isNotEmpty() }.joinToString(" · ") }, { qui = false }) { o ->
         if (o != null) dossiers.getOrNull(sel)?.let { it.ensId = o.s("id"); it.ensSur = true; tick++ }; qui = false
+    }
+}
+
+/** Emploi du temps graphique (jours × heures) : vert, lecture sûre ; orange, à vérifier ; rouge, deux séances au même moment. */
+@Composable
+private fun GrilleSeances(lignes: List<JSONObject>, sel: Int, tick: Int, ouvrir: (Int) -> Unit, ajouter: (String, String, String) -> Unit) {
+    val m = remember(lignes, tick, lignes.size) { ScanTS.modele(lignes) } ?: return
+    val g = 74.dp; val large = 600.dp; val h = 44.dp; val t = 22.dp
+    Box(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
+        Box(Modifier.size(g + large, t + h * 6)) {
+            val jours = Ref.JOURS.take(6)
+            jours.forEachIndexed { k, j -> Text(j, Modifier.offset(0.dp, t + h * k + 13.dp), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold) }
+            val hs = m.getJSONArray("heures")
+            for (x in 0 until hs.length()) { val c = hs.getJSONObject(x); val left = g + large * c.getDouble("x").toFloat(); val w = large * c.getDouble("w").toFloat()
+                Text(c.s("h"), Modifier.offset(left, 2.dp), fontSize = 11.sp, color = InkFaint)
+                jours.forEachIndexed { k, j -> Box(Modifier.offset(left, t + h * k).size(w, h).border(0.5.dp, InkFaint.copy(alpha = 0.35f)).clickable(onClickLabel = "Ajouter $j ${c.s("h")}") { ajouter(j, c.s("h"), c.s("fin")) }) } }
+            val bs = m.getJSONArray("blocs")
+            for (x in 0 until bs.length()) { val b = bs.getJSONObject(x); val i = b.getInt("i"); val l = lignes.getOrNull(i) ?: continue
+                val ok = l.optBoolean("sur", true) && l.s("classe").isNotBlank(); val c = if (b.optBoolean("conflit")) Danger else if (ok) Brand else Warn
+                Column(Modifier.offset(g + large * b.getDouble("x").toFloat() + 1.5.dp, t + h * b.getInt("j") + 2.dp).size(large * b.getDouble("w").toFloat() - 3.dp, h - 4.dp).clip(RoundedCornerShape(7.dp)).background(c.copy(alpha = 0.2f)).border(if (i == sel) 2.5.dp else 1.3.dp, c, RoundedCornerShape(7.dp)).clickable { ouvrir(i) }, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text((if (ok) "" else "? ") + l.s("classe"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    if (l.s("salle").isNotEmpty()) Text(l.s("salle"), fontSize = 9.5.sp, color = InkFaint, maxLines = 1)
+                } }
+        }
     }
 }

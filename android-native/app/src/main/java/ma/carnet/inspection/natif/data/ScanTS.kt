@@ -37,6 +37,8 @@ object ScanTS {
             return JSONObject(org.mozilla.javascript.Context.toString((s.get("__json", s) as Function).call(cx, s, s, arrayOf<Any>(q.toString()))))
         } finally { org.mozilla.javascript.Context.exit() }
     }
+    /** Place de chaque séance sur la grille de la semaine. */
+    fun modele(l: List<JSONObject>): JSONObject? = try { call(JSONObject().put("op", "modele").put("horaire", JSONArray(l))) } catch (_: Throwable) { null }
 
     class Page(val id: String, val file: File, val source: String, val ensId: String = "", var deja: Boolean = false) {
         var fiche: JSONObject? = null; var quiId = ""; var quiSur = false
